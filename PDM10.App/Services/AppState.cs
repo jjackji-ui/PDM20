@@ -429,6 +429,9 @@ public class AppState : ViewModelBase
     private void ApplyEmergencyStop()
     {
         var hw = HardwareCommunicationService.Instance;
+        // 사용자 요청(전체 브랜치 리뷰 반영) : 튜닝 도중에는 DT 화면 온도 조작이 잠겨 있어(OpenTempKeypadCommand/
+        // ToggleTempRunCommand의 !IsPidTuningInProgress 가드) EMG가 오토튜닝을 멈출 수 있는 유일한 수단이다.
+        hw.CancelZoneAutoTune();
         hw.TempStop();
         hw.PumpStop();
         N2On = false;

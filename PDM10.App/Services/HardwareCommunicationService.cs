@@ -600,14 +600,19 @@ public class HardwareCommunicationService
     // 둔다 - sw.md 공통 타임아웃 관례와 동일).
     // 사용자 요청(전체 브랜치 리뷰 반영) :
     //  - 재진입 방지 : 이미 다른 구간이 튜닝 중이면 즉시 거절한다.
+    //  - StartAutoTuning 호출 직전에 장치의 현재 PID를 스냅샷해둔다(preTunePid) - 이 구간이 한 번도
+    //    튜닝된 적이 없어도(IsTuned=false) 되돌릴 "직전 상태"가 있어야 한다. ApplyPidZoneIfNeeded는
+    //    튜닝 안 된 구간에는 아무것도 쓰지 않으므로(검증 안 된 값 유입 방지 원칙), _lastAppliedZoneIndex
+    //    무효화만으로는 중단된 튜닝이 남긴 값을 되돌릴 방법이 없다 - 성공(v==0) 경로를 제외한 모든 종료
+    //    경로(조기실패/타임아웃/취소/통신오류)에서 이 스냅샷을 그대로 다시 써서 장치를 원상복구한다.
     //  - StartAutoTuning 호출 직후부터는(성공 이전까지) 장치 PID가 튜닝 루틴에 넘어가 더 이상 알 수
-    //    없는 상태가 된다 - 취소/조기실패/타임아웃/통신오류 등 성공 이외의 모든 종료 경로에서
-    //    _lastAppliedZoneIndex를 무효화(-1)해, 다음 SetTemp가 반드시 재확인·재전송하도록 한다.
-    //    (성공 경로는 튜닝 결과가 이미 장치에 반영된 상태이므로 그 구간 인덱스로 다시 채운다.)
+    //    없는 상태가 된다 - 위 복구와 별개로 _lastAppliedZoneIndex도 무효화(-1)해, 다음 SetTemp가
+    //    반드시 재확인·재전송하도록 한다(성공 경로는 튜닝 결과가 이미 장치에 반영된 상태이므로 그
+    //    구간 인덱스로 다시 채운다).
     //  - RUN 진입은 WorkEngine/OnToggleTempRun과 동일하게 EnsureSafeOutputConfig+RUN을 실제 반영될
     //    때까지 재시도한다 - 이 확인 없이 오토튜닝을 시작하면 출력이 막힌 채로 최대 1시간을 낭비할 수
-    //    있다. AppState.SetTemp/IsTempRunning도 함께 맞춰 DT 화면이 실제 상태(히터가 대표온도로
-    //    동작 중)를 보여주게 한다.
+    //    있다. AppState.SetTemp/IsTempRunning도 WorkEngine과 동일한 순서로(RUN 확인 루프보다 먼저)
+    //    맞춰, 재시도 도중이나 취소/오류 시에도 DT 화면이 "정지"로 잘못 보이지 않게 한다.
     //  - AUTO_TUNING_EXECUTE가 시작 10초 안에도 1로 안 읽히면(레지스터가 즉시 자동 복귀되는 유형일 수
     //    있음) 60분을 그냥 흘려보내지 않고 조기에 실패 처리한다.
     //  - 블로킹 RS-485 통신을 Task.Run으로 백그라운드 스레드에서 수행한다(Poll()이 이미 겪은 문제 -
@@ -622,6 +627,18 @@ public class HardwareCommunicationService
         _zoneAutoTuneCts = new CancellationTokenSource();
         var ct = _zoneAutoTuneCts.Token;
 
+        (ushort P, ushort I, ushort D)? preTunePid = null;
+
+        async Task RestorePreTunePidAsync()
+        {
+            if (preTunePid is not { } pid) return;
+            // 사용자 요청(리뷰 반영) : 복구 시도 자체가 실패해도(취소된 ct는 넘기지 않는다 - 이미
+            // 취소된 토큰으로 Task.Run을 걸면 아예 실행되지 않는다) 원래 실패 사유(취소/타임아웃/
+            // 통신오류)를 그대로 보고한다.
+            try { await Task.Run(() => _tm22cb.WriteHeatingPid(pid.P, pid.I, pid.D)); }
+            catch { /* 복구 실패는 무시 - 다음 SetTemp가 어차피 _lastAppliedZoneIndex=-1로 재확인한다 */ }
+        }
+
         try
         {
             await Task.Run(() =>
@@ -631,6 +648,7 @@ public class HardwareCommunicationService
                 _tm22cb.SetTemp(repTemp);
             }, ct);
             AppState.Instance.SetTemp = (int)Math.Round(repTemp);
+            AppState.Instance.IsTempRunning = true;
 
             while (true)
             {
@@ -648,7 +666,9 @@ public class HardwareCommunicationService
                 int runStopVal = await Task.Run(() => _tm22cb.ReadRunStop(), ct);
                 if (runStopVal == TM2_22CB.VAL_RUN) break;
             }
-            AppState.Instance.IsTempRunning = true;
+
+            var snapshot = await Task.Run(() => _tm22cb.ReadHeatingPid(), ct);
+            preTunePid = (snapshot.ProportionalBandRaw, snapshot.IntegralTimeSec, snapshot.DerivationTimeSec);
 
             // 이 지점부터(StartAutoTuning 호출 이후) 성공 이전까지는 장치 PID가 알 수 없는 상태다.
             _lastAppliedZoneIndex = -1;
@@ -669,6 +689,7 @@ public class HardwareCommunicationService
             if (!sawStarted)
             {
                 try { await Task.Run(() => _tm22cb.StopAutoTuning(), ct); } catch { /* 시작 자체가 안 됐다면 무해 */ }
+                await RestorePreTunePidAsync();
                 return (false, "오토튜닝이 시작되지 않았습니다.");
             }
 
@@ -699,11 +720,13 @@ public class HardwareCommunicationService
             }
 
             await Task.Run(() => _tm22cb.StopAutoTuning(), ct);
+            await RestorePreTunePidAsync();
             return (false, "오토튜닝이 60분 내에 끝나지 않아 중단했습니다.");
         }
         catch (OperationCanceledException)
         {
             try { await Task.Run(() => _tm22cb.StopAutoTuning()); } catch { /* 취소 처리 중 순간 통신 오류는 무시 - 사용자가 다시 시도 가능 */ }
+            await RestorePreTunePidAsync();
             return (false, "사용자가 취소했습니다.");
         }
         catch
@@ -711,6 +734,7 @@ public class HardwareCommunicationService
             // 이 메서드 내 다른 하드웨어 호출이 실패해도 다른 public 메서드와 같은 규칙(예외를 밖으로
             // 내보내지 않고 OnRs485PollFailure로 집계)을 지킨다.
             OnRs485PollFailure();
+            await RestorePreTunePidAsync();
             return (false, "통신 오류로 오토튜닝이 중단되었습니다.");
         }
         finally
