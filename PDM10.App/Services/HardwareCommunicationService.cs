@@ -34,6 +34,10 @@ public class HardwareCommunicationService
     // 끊긴 동안 몇 틱(5초)마다 한 번씩 재연결을 시도한다.
     private int _rs485ReconnectTickCounter;
 
+    // 사용자 요청 : 구간별 PID 자동전환 - 마지막으로 장치에 적용한 구간 인덱스(같은 구간이면 재전송 안 함).
+    private int _lastAppliedZoneIndex = -1;
+    private CancellationTokenSource? _zoneAutoTuneCts;
+
     // ARIO(Modbus TCP)와 RS-485(TM2-22CB/DM420PR)는 물리적으로 분리된 통신 경로라 서로 독립적으로
     // 끊기고 붙을 수 있다. 한쪽이 안 되어도 다른 쪽 실시간 값(예: lb_dtTemp)은 계속 갱신되어야 한다.
     public bool IsArioConnected
@@ -470,8 +474,31 @@ public class HardwareCommunicationService
     public void SetTemp(double tempC)
     {
         if (!IsRs485Connected) return;
+        ApplyPidZoneIfNeeded(tempC);
         try { _tm22cb.SetTemp(tempC); _rs485ConsecutiveFailures = 0; }
         catch { OnRs485PollFailure(); }
+    }
+
+    // 사용자 요청 : 목표온도가 바뀔 때(레시피 블록/DT 화면 수동 설정/ApplySafetyStop·PrepareForShutdown의
+    // SetTemp(30) 복귀 등 SetTemp를 부르는 모든 경로) PidZoneSchedule 구간에 맞는 PID(비례대/적분/미분)를
+    // 먼저 장치에 써서, 한 세트뿐인 CH1 PID가 구간에 맞게 자동전환되게 한다. 튜닝 안 된 구간이면 장치값을
+    // 그대로 둔다(검증 안 된 값이 들어가지 않도록).
+    private void ApplyPidZoneIfNeeded(double tempC)
+    {
+        int idx = PidZoneSchedule.ResolveZoneIndex(tempC);
+        if (idx == _lastAppliedZoneIndex) return;
+        var zone = PidZoneSchedule.Zones[idx];
+        if (!zone.IsTuned) return;
+
+        try
+        {
+            _tm22cb.WriteHeatingPid(zone.ProportionalBandRaw, zone.IntegralTimeSec, zone.DerivationTimeSec);
+            Thread.Sleep(200);
+            _tm22cb.WriteHeatingPid(zone.ProportionalBandRaw, zone.IntegralTimeSec, zone.DerivationTimeSec);
+            _lastAppliedZoneIndex = idx;
+            _rs485ConsecutiveFailures = 0;
+        }
+        catch { OnRs485PollFailure(); } // 실패 시 _lastAppliedZoneIndex를 갱신하지 않아 다음 SetTemp 때 재시도된다.
     }
 
     // 사용자 요청 : SetTemp가 실제로 장치에 반영됐는지 재시도 로직에서 확인할 때 쓴다.
@@ -557,4 +584,72 @@ public class HardwareCommunicationService
         try { _dm420pr.Stop(); _rs485ConsecutiveFailures = 0; }
         catch { OnRs485PollFailure(); }
     }
+
+    // 사용자 요청 : 구간 대표온도로 오토튜닝을 실행해 결과 PID를 읽어와 해당 구간에 저장한다.
+    // AUTO_TUNING_EXECUTE가 1로 반영된 뒤 다시 0으로 돌아오면 장치가 튜닝을 끝낸 것으로 본다(매뉴얼에
+    // 자동 종료가 명시되어 있지 않아, 최초 1 확인 후 0으로 복귀를 종료 조건으로 삼고 60분 타임아웃을
+    // 둔다 - sw.md 공통 타임아웃 관례와 동일).
+    public async Task<(bool Success, string Message)> RunZoneAutoTuneAsync(int zoneIndex, IProgress<string>? progress)
+    {
+        if (!IsRs485Connected) return (false, "RS-485가 연결되어 있지 않습니다.");
+
+        double repTemp = PidZoneSchedule.RepresentativeTempFor(zoneIndex);
+        _zoneAutoTuneCts = new CancellationTokenSource();
+        var ct = _zoneAutoTuneCts.Token;
+
+        try
+        {
+            _tm22cb.SetTemp(repTemp);
+            Thread.Sleep(200);
+            _tm22cb.SetTemp(repTemp);
+            _tm22cb.Run();
+            Thread.Sleep(200);
+            _tm22cb.Run();
+
+            _tm22cb.StartAutoTuning();
+            progress?.Report($"오토튜닝 시작 (대표온도 {repTemp:0.#}도)");
+
+            bool sawStarted = false;
+            var sw = Stopwatch.StartNew();
+            while (sw.Elapsed < TimeSpan.FromMinutes(60))
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Delay(1000, ct);
+
+                ushort v;
+                try { v = _tm22cb.ReadAutoTuningExecute(); }
+                catch { continue; } // 순간 통신 오류는 다음 폴링에서 재시도
+
+                if (v == 1) sawStarted = true;
+                if (sawStarted && v == 0)
+                {
+                    var (p, i, d) = _tm22cb.ReadHeatingPid();
+                    var zone = PidZoneSchedule.Zones[zoneIndex];
+                    zone.IsTuned = true;
+                    zone.ProportionalBandRaw = p;
+                    zone.IntegralTimeSec = i;
+                    zone.DerivationTimeSec = d;
+                    // 방금 튜닝된 값이 이미 장치에 반영된 상태이므로 다음 SetTemp에서 중복 전송하지 않는다.
+                    _lastAppliedZoneIndex = zoneIndex;
+                    progress?.Report("오토튜닝 완료");
+                    return (true, "오토튜닝이 완료되어 이 구간에 저장했습니다.");
+                }
+                progress?.Report($"오토튜닝 진행 중... ({sw.Elapsed:mm\\:ss} 경과)");
+            }
+
+            _tm22cb.StopAutoTuning();
+            return (false, "오토튜닝이 60분 내에 끝나지 않아 중단했습니다.");
+        }
+        catch (OperationCanceledException)
+        {
+            try { _tm22cb.StopAutoTuning(); } catch { /* 취소 처리 중 순간 통신 오류는 무시 - 사용자가 다시 시도 가능 */ }
+            return (false, "사용자가 취소했습니다.");
+        }
+        finally
+        {
+            _zoneAutoTuneCts = null;
+        }
+    }
+
+    public void CancelZoneAutoTune() => _zoneAutoTuneCts?.Cancel();
 }
