@@ -592,6 +592,7 @@ public class HardwareCommunicationService
     public async Task<(bool Success, string Message)> RunZoneAutoTuneAsync(int zoneIndex, IProgress<string>? progress)
     {
         if (!IsRs485Connected) return (false, "RS-485가 연결되어 있지 않습니다.");
+        if (zoneIndex < 0 || zoneIndex >= PidZoneSchedule.Zones.Length) return (false, "잘못된 구간 번호입니다.");
 
         double repTemp = PidZoneSchedule.RepresentativeTempFor(zoneIndex);
         _zoneAutoTuneCts = new CancellationTokenSource();
@@ -644,6 +645,14 @@ public class HardwareCommunicationService
         {
             try { _tm22cb.StopAutoTuning(); } catch { /* 취소 처리 중 순간 통신 오류는 무시 - 사용자가 다시 시도 가능 */ }
             return (false, "사용자가 취소했습니다.");
+        }
+        catch
+        {
+            // 사용자 요청(리뷰 반영) : 이 메서드 내 다른 하드웨어 호출(SetTemp/Run/StartAutoTuning/
+            // ReadHeatingPid/StopAutoTuning)이 실패해도 다른 public 메서드와 같은 규칙(예외를 밖으로
+            // 내보내지 않고 OnRs485PollFailure로 집계)을 지킨다.
+            OnRs485PollFailure();
+            return (false, "통신 오류로 오토튜닝이 중단되었습니다.");
         }
         finally
         {
