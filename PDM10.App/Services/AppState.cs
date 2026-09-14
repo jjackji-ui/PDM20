@@ -78,6 +78,10 @@ public class AppState : ViewModelBase
         CloseIoMonitorCommand = new RelayCommand(_ => IoMonitorVisible = false);
         OpenTm22cbParamsCommand = new RelayCommand(_ => { if (IsAdvancedUnlocked) OnOpenTm22cbParams(); else OpenAdvancedUnlockKeypad(); });
         CloseTm22cbParamsCommand = new RelayCommand(_ => Tm22cbParamsVisible = false);
+        OpenPidZonesCommand = new RelayCommand(_ => { if (IsAdvancedUnlocked) OnOpenPidZones(); else OpenAdvancedUnlockKeypad(); });
+        ClosePidZonesCommand = new RelayCommand(_ => PidZonesVisible = false);
+        TuneZoneCommand = new RelayCommand(p => _ = OnTuneZoneAsync(((PidZoneRow)p!).ZoneIndex), _ => !IsMainWorking && !IsPidTuningInProgress);
+        CancelZoneTuneCommand = new RelayCommand(_ => HardwareCommunicationService.Instance.CancelZoneAutoTune());
         ToggleTempRunCommand = new RelayCommand(_ => OnToggleTempRun());
         TogglePumpRunCommand = new RelayCommand(_ => OnTogglePumpRun());
 
@@ -795,6 +799,24 @@ public class AppState : ViewModelBase
     private string _tm22cbParamsReportDisplay = "-";
     public string Tm22cbParamsReportDisplay { get => _tm22cbParamsReportDisplay; set => SetField(ref _tm22cbParamsReportDisplay, value); }
 
+    private bool _pidZonesVisible;
+    public bool PidZonesVisible { get => _pidZonesVisible; set => SetField(ref _pidZonesVisible, value); }
+
+    private bool _isPidTuningInProgress;
+    public bool IsPidTuningInProgress
+    {
+        get => _isPidTuningInProgress;
+        set { if (SetField(ref _isPidTuningInProgress, value)) CommandManager.InvalidateRequerySuggested(); }
+    }
+
+    public double PidZoneB1Display => PidZoneSchedule.BoundaryB1;
+    public double PidZoneB2Display => PidZoneSchedule.BoundaryB2;
+
+    public ObservableCollection<PidZoneRow> PidZoneRows { get; } = new()
+    {
+        new PidZoneRow(0), new PidZoneRow(1), new PidZoneRow(2),
+    };
+
     // 사용자 요청 : RS-485 COM 포트를 탭 순환이 아니라 감지된 목록에서 직접 선택하도록 한다.
     private bool _comPortPickerVisible;
     public bool ComPortPickerVisible { get => _comPortPickerVisible; set => SetField(ref _comPortPickerVisible, value); }
@@ -836,6 +858,10 @@ public class AppState : ViewModelBase
     public ICommand CloseIoMonitorCommand { get; }
     public ICommand OpenTm22cbParamsCommand { get; }
     public ICommand CloseTm22cbParamsCommand { get; }
+    public ICommand OpenPidZonesCommand { get; }
+    public ICommand ClosePidZonesCommand { get; }
+    public ICommand TuneZoneCommand { get; }
+    public ICommand CancelZoneTuneCommand { get; }
     public ICommand ToggleTempRunCommand { get; }
     public ICommand TogglePumpRunCommand { get; }
     public ICommand SaveDtCommand { get; }
@@ -881,6 +907,30 @@ public class AppState : ViewModelBase
             case "ArioPort" when int.TryParse(KeypadInput, out var port) && port is > 0 and <= 65535:
                 HwConfig.ArioPort = port;
                 OnPropertyChanged(nameof(ArioPortDisplay));
+                break;
+            case "PidZoneB1" when double.TryParse(KeypadInput, out var b1):
+                if (PidZonesFile.ValidateBoundaries(b1, PidZoneSchedule.BoundaryB2, out var b1Err))
+                {
+                    PidZoneSchedule.BoundaryB1 = b1;
+                    PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
+                    RefreshPidZoneRows();
+                }
+                else
+                {
+                    Views.CustomMessageBox.Show(b1Err, "PID 구간 설정", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                break;
+            case "PidZoneB2" when double.TryParse(KeypadInput, out var b2):
+                if (PidZonesFile.ValidateBoundaries(PidZoneSchedule.BoundaryB1, b2, out var b2Err))
+                {
+                    PidZoneSchedule.BoundaryB2 = b2;
+                    PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
+                    RefreshPidZoneRows();
+                }
+                else
+                {
+                    Views.CustomMessageBox.Show(b2Err, "PID 구간 설정", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
                 break;
             // 사용자 요청 : Main 화면 pn_Rcp 패널의 N2 Pressure/Fuzz Count/Interval Time - 값은
             // CurrentRecipe(N2PressureBar/PurgeCount/IntervalSec)에 바로 반영된다. N2 Pressure는
@@ -983,6 +1033,38 @@ public class AppState : ViewModelBase
             var full = BuildFullCommParamsReport(tm2Report);
             Application.Current.Dispatcher.BeginInvoke(() => Instance.Tm22cbParamsReportDisplay = full);
         });
+    }
+
+    // 사용자 요청 : DT 화면 "PID 구간 설정" 팝업 - PidZoneSchedule은 이미 메모리에 있으므로(App.xaml.cs
+    // 시작 시 로드) 장치 통신 없이 바로 3행을 새로고침해 보여준다.
+    private static void OnOpenPidZones()
+    {
+        RefreshPidZoneRows();
+        Instance.PidZonesVisible = true;
+    }
+
+    private static void RefreshPidZoneRows()
+    {
+        for (int i = 0; i < 3; i++)
+            Instance.PidZoneRows[i].RefreshFrom(PidZoneSchedule.Zones[i], PidZoneSchedule.BoundaryB1, PidZoneSchedule.BoundaryB2);
+        Instance.OnPropertyChanged(nameof(PidZoneB1Display));
+        Instance.OnPropertyChanged(nameof(PidZoneB2Display));
+    }
+
+    private static async Task OnTuneZoneAsync(int zoneIndex)
+    {
+        Instance.IsPidTuningInProgress = true;
+        Instance.PidZoneRows[zoneIndex].IsTuningInProgress = true;
+        var progress = new Progress<string>(msg => Instance.PidZoneRows[zoneIndex].StatusText = msg);
+
+        var (success, message) = await HardwareCommunicationService.Instance.RunZoneAutoTuneAsync(zoneIndex, progress);
+
+        Instance.PidZoneRows[zoneIndex].IsTuningInProgress = false;
+        Instance.IsPidTuningInProgress = false;
+        RefreshPidZoneRows();
+        if (success) PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
+        Views.CustomMessageBox.Show(message, success ? "오토튜닝 완료" : "오토튜닝 중단",
+            MessageBoxButton.OK, success ? MessageBoxImage.Information : MessageBoxImage.Warning);
     }
 
     // ARIO-C-MT/DM420PR은 TM2-22CB와 달리 통신 매뉴얼(레지스터 맵)이 없어 "전체 파라미터"를 장치에서
