@@ -121,6 +121,17 @@
                 Content="&#xE9D9;" ToolTip="통신 파라미터"
                 Command="{Binding OpenTm22cbParamsCommand}"/>
 
+        <!-- btn_dtPidZones : 구간별 PID 자동전환 설정. TM-22CB는 SV0~SV3과 무관하게 CH1 전체에
+             PID 1세트만 있어(사용자 보고 : 50도 제어 시 48~52도로 헌팅), 30~80도를 3구간으로 나눠
+             구간별로 오토튜닝한 PID를 저장해두고 SetTemp가 목표온도에 맞춰 자동전환한다. -->
+        <Button AutomationProperties.AutomationId="BtnDtPidZones"
+                Canvas.Left="186" Canvas.Top="24" Width="48" Height="44"
+                Background="Transparent" BorderThickness="0"
+                Opacity="{Binding IsAdvancedUnlocked, Converter={StaticResource OnOffOpacity}}"
+                FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="#8899AA"
+                Content="&#xE81E;" ToolTip="PID 구간 설정"
+                Command="{Binding OpenPidZonesCommand}"/>
+
         <!-- btn_dtGasAutoMode : 가스 Auto 모드 토글. 켜져 있으면 Tank/Cell 텍스트박스가 활성화되고
              N2/H2/Cell 밸브가 목표압력에 맞춰 자동으로 열고/닫는다(꺼져 있으면 순수 수동 토글, 기본값).
              밸브/LED와 같은 방식으로 켜져 있는 동안 깜빡인다(GasAutoModeOpacity). -->
@@ -631,6 +642,55 @@
                         <TextBlock Text="{Binding Tm22cbParamsReportDisplay}" FontFamily="Consolas" FontSize="13"
                                    Foreground="#333333" TextWrapping="Wrap"/>
                     </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- PID 구간 설정 팝업 : btn_dtPidZones 클릭시 표시. -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="#88000000"
+              Visibility="{Binding PidZonesVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="820" Height="480" Background="White" CornerRadius="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <DockPanel Margin="20">
+                    <TextBlock DockPanel.Dock="Top" Text="PID 구간 설정 (30~80도, 3구간)" FontSize="16" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,14"/>
+                    <Button DockPanel.Dock="Bottom" Content="닫기" Height="34" Margin="0,14,0,0"
+                            Background="#2255CC" Foreground="White" BorderThickness="0"
+                            Command="{Binding ClosePidZonesCommand}"/>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,14">
+                        <TextBlock Text="경계1(구간1-2)" VerticalAlignment="Center" Width="110" Foreground="#333333"/>
+                        <Button Width="90" Height="28" Content="{Binding PidZoneB1Display}"
+                                Background="White" BorderBrush="#999999" Command="{Binding OpenKeypadCommand}" CommandParameter="PidZoneB1"/>
+                        <TextBlock Text="경계2(구간2-3)" VerticalAlignment="Center" Width="110" Margin="30,0,0,0" Foreground="#333333"/>
+                        <Button Width="90" Height="28" Content="{Binding PidZoneB2Display}"
+                                Background="White" BorderBrush="#999999" Command="{Binding OpenKeypadCommand}" CommandParameter="PidZoneB2"/>
+                    </StackPanel>
+                    <ItemsControl ItemsSource="{Binding PidZoneRows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="#DDDDDD" BorderThickness="0,0,0,1" Padding="0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="120"/>
+                                            <ColumnDefinition Width="260"/>
+                                            <ColumnDefinition Width="150"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding RangeLabel}" VerticalAlignment="Center" FontSize="14" Foreground="#333333"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding PidDisplay}" VerticalAlignment="Center" FontSize="13" Foreground="#555555"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding StatusText}" VerticalAlignment="Center" FontSize="13" Foreground="#555555"/>
+                                        <Button Grid.Column="3" Content="이 구간 튜닝 실행" Width="150" Height="30" HorizontalAlignment="Right"
+                                                Background="#2FAE60" Foreground="White" BorderThickness="0"
+                                                Visibility="{Binding TuneButtonVisibility}"
+                                                Command="{Binding DataContext.TuneZoneCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                CommandParameter="{Binding}"/>
+                                        <Button Grid.Column="3" Content="취소" Width="90" Height="30" HorizontalAlignment="Right"
+                                                Background="#CC3333" Foreground="White" BorderThickness="0"
+                                                Visibility="{Binding CancelButtonVisibility}"
+                                                Command="{Binding DataContext.CancelZoneTuneCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </DockPanel>
             </Border>
         </Grid>
