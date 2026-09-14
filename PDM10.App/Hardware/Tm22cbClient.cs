@@ -68,6 +68,37 @@ public class Tm22cbClient(Rs485Bus bus)
         bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_MANUAL_RESET, 0);
     }
 
+    // 사용자 요청 : 구간별 PID 자동전환 - HardwareCommunicationService가 목표온도에 맞는 구간의
+    // 비례대/적분시간/미분시간을 여기로 써서 CH1의(SV0~SV3과 무관하게 1세트뿐인) PID를 미리 맞춘다.
+    // 값은 장치 원시(raw) 레지스터값 그대로 왕복 기록/재생만 한다(ReadPresentTemp의 기존 TODO 주석과
+    // 같은 이유 - Dot 스케일을 임의로 해석하지 않음).
+    public void WriteHeatingPid(ushort proportionalBandRaw, ushort integralTimeSec, ushort derivationTimeSec)
+    {
+        bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_HEATING_PROPORTIONAL_BAND, proportionalBandRaw);
+        bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_HEATING_INTEGRAL_TIME, integralTimeSec);
+        bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_HEATING_DERIVATION_TIME, derivationTimeSec);
+    }
+
+    // 오토튜닝 완료 후 장치가 계산한 결과값을 읽어 구간에 저장할 때 쓴다.
+    public (ushort ProportionalBandRaw, ushort IntegralTimeSec, ushort DerivationTimeSec) ReadHeatingPid()
+    {
+        var p = bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_HEATING_PROPORTIONAL_BAND, 1)[0];
+        var i = bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_HEATING_INTEGRAL_TIME, 1)[0];
+        var d = bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_HEATING_DERIVATION_TIME, 1)[0];
+        return (p, i, d);
+    }
+
+    public void StartAutoTuning() =>
+        bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_AUTO_TUNING_EXECUTE, 1);
+
+    public void StopAutoTuning() =>
+        bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_AUTO_TUNING_EXECUTE, 0);
+
+    // 1이 반영된 뒤 다시 0으로 돌아오면 장치가 오토튜닝을 끝낸 것으로 본다(HardwareCommunicationService
+    // .RunZoneAutoTuneAsync가 폴링).
+    public ushort ReadAutoTuningExecute() =>
+        bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_AUTO_TUNING_EXECUTE, 1)[0];
+
     // 사용자 보고 : "Run/Stop 토글은 ON인데 Fan/히터 출력이 안 켜짐" - RUN 명령(REG_RUN_STOP)은 반영됐는데
     // EnsureSafeOutputConfig의 레지스터 3개 중 하나가 RS-485 순간 오류로 유실되면(예: Operating Type이
     // Heating이 아니거나 Manual Reset이 50%로 남아있으면) RUN 상태여도 실제 출력이 0%로 막힐 수 있다 -
