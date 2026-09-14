@@ -15,6 +15,7 @@ public static class FilePaths
     public static string ReadyPcsPath => Path.Combine(RootDir, "ready.pcs");
     public static string DatabasePath => Path.Combine(RootDir, "pdm10.db");
     public static string HwConfigPath => Path.Combine(RootDir, "hwconfig.txt");
+    public static string PidZonesPath => Path.Combine(RootDir, "pidzones.txt");
 
     public static string OutputXlsxPath(string rawFileName) => Path.Combine(OutputDir, rawFileName + ".xlsx");
     public static string OutputPdfPath(string rawFileName) => Path.Combine(OutputDir, rawFileName + ".pdf");

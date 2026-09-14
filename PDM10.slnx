@@ -1,3 +1,4 @@
 <Solution>
   <Project Path="PDM10.App/PDM10.App.csproj" />
+  <Project Path="PDM10.App.Tests/PDM10.App.Tests.csproj" />
 </Solution>
