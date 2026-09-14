@@ -54,7 +54,9 @@ public class AppState : ViewModelBase
         // 그대로 채워서 열고, 지우고 싶으면 C(clear) 버튼을 쓰도록 한다.
         // 사용자 요청 : 키패드를 열 때 현재값을 미리 채워두지 않고 항상 빈 상태로 시작한다(Enter를
         // 눌러야 반영, 다른 곳을 누르면 반영 없이 닫힘 - CloseKeypadCommand/바깥 클릭 오버레이 참고).
-        OpenTempKeypadCommand = new RelayCommand(_ => { KeypadTarget = "Temp"; KeypadInput = ""; KeypadLeft = 578; KeypadTop = 178; KeypadVisible = true; });
+        // 사용자 요청(전체 브랜치 리뷰 반영) : PID 구간 오토튜닝 중에는 DT 화면에서 별도로 온도를
+        // 손대지 못하게 막는다(오토튜닝이 SV/RUN을 직접 제어하는 중이라 충돌 방지).
+        OpenTempKeypadCommand = new RelayCommand(_ => { KeypadTarget = "Temp"; KeypadInput = ""; KeypadLeft = 578; KeypadTop = 178; KeypadVisible = true; }, _ => !IsPidTuningInProgress);
         OpenPumpKeypadCommand = new RelayCommand(_ => { KeypadTarget = "Pump"; KeypadInput = ""; KeypadLeft = 209; KeypadTop = 309; KeypadVisible = true; });
         OpenKeypadCommand = new RelayCommand(p => { KeypadTarget = (string)p!; KeypadInput = ""; KeypadLeft = 368; KeypadTop = 168; KeypadVisible = true; });
         KeypadDigitCommand = new RelayCommand(p => KeypadInput += (string)p!);
@@ -79,10 +81,12 @@ public class AppState : ViewModelBase
         OpenTm22cbParamsCommand = new RelayCommand(_ => { if (IsAdvancedUnlocked) OnOpenTm22cbParams(); else OpenAdvancedUnlockKeypad(); });
         CloseTm22cbParamsCommand = new RelayCommand(_ => Tm22cbParamsVisible = false);
         OpenPidZonesCommand = new RelayCommand(_ => { if (IsAdvancedUnlocked) OnOpenPidZones(); else OpenAdvancedUnlockKeypad(); });
-        ClosePidZonesCommand = new RelayCommand(_ => PidZonesVisible = false);
+        // 사용자 요청(전체 브랜치 리뷰 반영) : 튜닝 중에는 이 팝업이 DT 화면 다른 온도 조작을 막는
+        // 유일한 장치이므로, 튜닝이 끝나기 전에는 닫을 수 없게 한다.
+        ClosePidZonesCommand = new RelayCommand(_ => PidZonesVisible = false, _ => !IsPidTuningInProgress);
         TuneZoneCommand = new RelayCommand(p => _ = OnTuneZoneAsync(((PidZoneRow)p!).ZoneIndex), _ => !IsMainWorking && !IsPidTuningInProgress);
         CancelZoneTuneCommand = new RelayCommand(_ => HardwareCommunicationService.Instance.CancelZoneAutoTune());
-        ToggleTempRunCommand = new RelayCommand(_ => OnToggleTempRun());
+        ToggleTempRunCommand = new RelayCommand(_ => OnToggleTempRun(), _ => !IsPidTuningInProgress);
         TogglePumpRunCommand = new RelayCommand(_ => OnTogglePumpRun());
 
         // 저장 중에 다시 누르면 중지(취소) 요청으로 처리 - CanExecute에서 IsDtSaving을 막지 않는다.
@@ -912,24 +916,32 @@ public class AppState : ViewModelBase
                 if (PidZonesFile.ValidateBoundaries(b1, PidZoneSchedule.BoundaryB2, out var b1Err))
                 {
                     PidZoneSchedule.BoundaryB1 = b1;
+                    // 사용자 요청(전체 브랜치 리뷰 반영) : 경계가 바뀌면 구간 범위 자체가 달라지므로
+                    // "마지막 적용 구간" 캐시를 무효화해 다음 SetTemp가 다시 확인하게 한다.
+                    HardwareCommunicationService.Instance.InvalidatePidZoneCache();
                     PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
                     RefreshPidZoneRows();
+                    WarnIfBoundaryAffectsTunedZones(0, 1);
                 }
                 else
                 {
                     Views.CustomMessageBox.Show(b1Err, "PID 구간 설정", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return; // 사용자 요청 : 값이 잘못됐을 때는 키패드를 닫지 않고 다시 입력할 수 있게 한다.
                 }
                 break;
             case "PidZoneB2" when double.TryParse(KeypadInput, out var b2):
                 if (PidZonesFile.ValidateBoundaries(PidZoneSchedule.BoundaryB1, b2, out var b2Err))
                 {
                     PidZoneSchedule.BoundaryB2 = b2;
+                    HardwareCommunicationService.Instance.InvalidatePidZoneCache();
                     PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
                     RefreshPidZoneRows();
+                    WarnIfBoundaryAffectsTunedZones(1, 2);
                 }
                 else
                 {
                     Views.CustomMessageBox.Show(b2Err, "PID 구간 설정", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
                 }
                 break;
             // 사용자 요청 : Main 화면 pn_Rcp 패널의 N2 Pressure/Fuzz Count/Interval Time - 값은
@@ -1051,20 +1063,41 @@ public class AppState : ViewModelBase
         Instance.OnPropertyChanged(nameof(PidZoneB2Display));
     }
 
+    // 사용자 요청(전체 브랜치 리뷰 반영 + 제품 결정) : 경계를 옮기면 이미 튜닝된 구간의 대표온도(중간값)도
+    // 같이 바뀔 수 있다 - 저장된 PID 값 자체는 그대로 유지하되(자동으로 지우지 않음), 더 이상 그 구간의
+    // 새 대표온도에 맞지 않을 수 있다는 것만 알려준다.
+    private static void WarnIfBoundaryAffectsTunedZones(params int[] zoneIndices)
+    {
+        if (zoneIndices.Any(i => PidZoneSchedule.Zones[i].IsTuned))
+        {
+            Views.CustomMessageBox.Show(
+                "경계가 바뀌어 이미 튜닝된 구간의 대표온도가 달라졌습니다. 저장된 PID 값은 그대로 유지되니, 필요하면 해당 구간을 다시 튜닝하세요.",
+                "PID 구간 설정", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
     private static async Task OnTuneZoneAsync(int zoneIndex)
     {
         Instance.IsPidTuningInProgress = true;
         Instance.PidZoneRows[zoneIndex].IsTuningInProgress = true;
         var progress = new Progress<string>(msg => Instance.PidZoneRows[zoneIndex].StatusText = msg);
 
-        var (success, message) = await HardwareCommunicationService.Instance.RunZoneAutoTuneAsync(zoneIndex, progress);
-
-        Instance.PidZoneRows[zoneIndex].IsTuningInProgress = false;
-        Instance.IsPidTuningInProgress = false;
-        RefreshPidZoneRows();
-        if (success) PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
-        Views.CustomMessageBox.Show(message, success ? "오토튜닝 완료" : "오토튜닝 중단",
-            MessageBoxButton.OK, success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        // 사용자 요청(전체 브랜치 리뷰 반영) : 아래에서 뭔가 예외를 던지면(예: CustomMessageBox.Show
+        // 자체가 실패) IsPidTuningInProgress가 true로 영구히 남아 Work Start가 계속 막힐 수 있다 -
+        // try/finally로 반드시 풀리게 한다.
+        try
+        {
+            var (success, message) = await HardwareCommunicationService.Instance.RunZoneAutoTuneAsync(zoneIndex, progress);
+            RefreshPidZoneRows();
+            if (success) PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
+            Views.CustomMessageBox.Show(message, success ? "오토튜닝 완료" : "오토튜닝 중단",
+                MessageBoxButton.OK, success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        finally
+        {
+            Instance.PidZoneRows[zoneIndex].IsTuningInProgress = false;
+            Instance.IsPidTuningInProgress = false;
+        }
     }
 
     // ARIO-C-MT/DM420PR은 TM2-22CB와 달리 통신 매뉴얼(레지스터 맵)이 없어 "전체 파라미터"를 장치에서
