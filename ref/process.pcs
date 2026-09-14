@@ -1,0 +1,29 @@
+; ===== 공정 기본값 (Default Process Parameters, \ref\sw.md "공정 기본값" 절 참고) =====
+; 온도/압력 도달 판정 허용오차: ±5%, 도달 타임아웃: 60분
+DT 600 ; 열평형 대기시간 기본값 10분(600초) - recipe.rcp 각 블록 온도 도달 판정 직후 삽입
+
+; ===== 예비동작(질소 purging 3회 실행) - recipe.rcp 수행 전 준비상태 점검 =====
+VN 1 ; 질소 벨브 열기
+SPT 5 ; 탱크 압력 5바 설정 (설정 압력 5bar 이상이면 다음 라인 수행)
+VN 0 ; 질소 벨브 닫기
+VC 1 ; 셀 벨브 열기 (셀로 가스 이동하여 m_dTankP=m_dCellP 되면 다음 라인 수행)
+VV 1 ; Vent 벨브 열기 (m_dCellP 이 0.1 barg 이하면 다음 수행)
+VC 0 ; 셀 벨브 닫기
+VV 0 ; Vent 벨브 닫기
+
+VN 1 ; 질소 벨브 열기
+SPT 5 ; 탱크 압력 5바 설정 (설정 압력 5bar 이상이면 다음 라인 수행)
+VN 0 ; 질소 벨브 닫기
+VC 1 ; 셀 벨브 열기 (셀로 가스 이동하여 m_dTankP=m_dCellP 되면 다음 라인 수행)
+VV 1 ; Vent 벨브 열기 (m_dCellP 이 0.1 barg 이하면 다음 수행)
+VC 0 ; 셀 벨브 닫기
+VV 0 ; Vent 벨브 닫기
+
+VN 1 ; 질소 벨브 열기
+SPT 5 ; 탱크 압력 5바 설정 (설정 압력 5bar 이상이면 다음 라인 수행)
+VN 0 ; 질소 벨브 닫기
+VC 1 ; 셀 벨브 열기 (셀로 가스 이동하여 m_dTankP=m_dCellP 되면 다음 라인 수행)
+VV 1 ; Vent 벨브 열기 (m_dCellP 이 0.1 barg 이하면 다음 수행)
+VC 0 ; 셀 벨브 닫기
+VV 0 ; Vent 벨브 닫기
+; Recipe 시작

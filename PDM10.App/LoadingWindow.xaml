@@ -1,0 +1,29 @@
+<Window x:Class="PDM10.App.LoadingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        mc:Ignorable="d"
+        Title="PERMEUS PDM10" Height="600" Width="1024"
+        ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
+        WindowStyle="None" Background="White">
+
+    <!-- sw.md "Loading" : ARIO(Modbus TCP)/RS-485(DM420PR, TM2-22CB) 연결 진행 상태를
+         img/Loading.png 위 프로그레스바+메시지로 보여준다. Services/HardwareCommunicationService가
+         진행률/메시지를 보고하면 App.xaml.cs가 Report()를 호출해 갱신한다. -->
+    <Canvas Width="1024" Height="600">
+        <Image Source="/img/Loading.png" Width="1024" Height="600" Stretch="None"/>
+
+        <!-- 중앙 로고 : logo_loading.png 원본 픽셀 크기(215x200) 그대로, 확대/축소 없이 표시.
+             파일에 96dpi가 아닌 DPI(약 288)가 기록돼 있어 Width/Height를 생략하면 WPF가 자동으로
+             축소해서 그리므로, 원본 픽셀 크기를 그대로 지정해 1:1로 렌더링한다. -->
+        <Image Source="/img/logo_loading.png" Canvas.Left="405" Canvas.Top="186" Width="215" Height="200" Stretch="Uniform"/>
+
+        <ProgressBar x:Name="ProgressBar" Canvas.Left="312" Canvas.Top="480" Width="400" Height="6"
+                     Minimum="0" Maximum="100" Value="0"
+                     Background="#E4E4E4" Foreground="#2255CC" BorderThickness="0"/>
+
+        <TextBlock x:Name="StatusText" Canvas.Left="312" Canvas.Top="494" Width="400"
+                   TextAlignment="Center" TextWrapping="Wrap" FontSize="13" Foreground="#666666" Text="Starting..."/>
+    </Canvas>
+</Window>

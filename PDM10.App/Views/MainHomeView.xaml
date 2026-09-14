@@ -1,0 +1,307 @@
+<UserControl x:Class="PDM10.App.Views.MainHomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d"
+             Width="927" Height="600">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <!-- 사용자 요청 : N2 Pressure/Fuzz Count/Interval Time을 pn_Rcp 요약 패널에서 바로 편집할 수
+             있도록 DT 화면과 동일한 key_pad 팝업(및 히트영역 스타일)을 재사용한다. -->
+        <Style x:Key="PadHit" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="Transparent"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}">
+                            <ContentPresenter/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <Canvas x:Name="Root" Width="927" Height="600">
+
+        <!-- 배경 : ui2.pdf "Bg_Main" 사용, 927x600 원본 그대로(Stretch 없음) -->
+        <!-- bg_Main.png은 Figma 내보내기 시 DPI가 72로 기록되어 있어 Stretch="None"으로 두면
+             WPF가 96/72=1.333배로 확대해서 그리다가 927x600 클립 경계에서 잘려나간다(오른쪽/아래
+             카드 영역이 안 보이는 원인). Stretch="Fill"로 두면 지정한 Width/Height(927x600, 원본
+             픽셀 크기와 동일)에 정확히 1:1로 맞춰 그려져 DPI 메타데이터 영향을 받지 않는다. -->
+        <Image Source="/img/bg_Main.png" Width="927" Height="600" Stretch="Fill"/>
+
+        <!-- cht_Main : 710x400, 좌표(19,19) - m_dCellP 실시간 압력-시간 그래프. 사용자 요청으로
+             플롯 영역을 가로 15px, 세로 10px 확대(620x345 -> 635x355) 후, 추가로 가로/세로 10px씩
+             더 확대(635x355 -> 645x365), 다시 가로/세로 10px씩 확대(645x365 -> 655x375,
+             AppState.PlotWidth/PlotHeight와 함께 변경)했다. 이후 사용자 요청으로 가로 10px 확대/세로
+             10px 축소(655x375 -> 665x365), 다시 가로 10px 확대(시작위치도 5px 앞으로)/세로 5px 축소
+             (665x365 -> 675x360)했다. 바깥 Canvas(710x400)와 pn_Rcp 위치는 그대로 두고 오른쪽/아래
+             여백만 줄여서 흡수 - pn_Rcp가 다시 이동/축소되는 연쇄를 피한다. -->
+        <Canvas Canvas.Left="19" Canvas.Top="19" Width="710" Height="400">
+            <!-- 사용자 요청(C) : 상태 텍스트를 오른쪽 30px, 아래 5px 이동(0,-14 -> 30,-9). 이후 왼쪽(앞)으로
+                 20px 이동(30 -> 10). -->
+            <!-- 사용자 요청 : 작업 시작 전에는 표시하지 않는다 - StatusText는 DT 화면 밸브 진단 등 다른
+                 화면 동작도 공유해서 쓰는데, Work Start 전에는 그 화면들에서 남은 메시지가 그대로
+                 보여 마치 Main 화면 상태처럼 오인됐다. -->
+            <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="#556677" Canvas.Left="10" Canvas.Top="-9"
+                       Visibility="{Binding IsMainWorking, Converter={StaticResource BoolToVis}}"/>
+            <!-- 사용자 요청(D) : 현재 압력 표시를 왼쪽 20px 이동 - 오른쪽 정렬(Canvas.Right) 기준이므로
+                 Right 값을 20 늘려 왼쪽으로 옮긴다(0 -> 20). 이후 라벨 "Cell Pressure" -> "Cell"로, 값
+                 소수점 둘째자리 -> 첫째자리, 위로 2px 이동(Top 0 -> -2). 추가로 온도/Tank 압력을 앞에 표시
+                 (현재 온도 -> Tank -> Cell 순서, 사용자 요청). -->
+            <StackPanel Orientation="Horizontal" Canvas.Right="20" Canvas.Top="-2">
+                <TextBlock Text="{Binding PresentTemp, StringFormat={}{0:0.0}℃}" FontSize="12" FontWeight="Bold" Foreground="#2255AA"/>
+                <TextBlock Text="   Tank " FontSize="12" Foreground="#333333"/>
+                <TextBlock Text="{Binding TankPressure, StringFormat={}{0:0.0}}" FontSize="12" FontWeight="Bold" Foreground="#2255AA"/>
+                <TextBlock Text=" bar   Cell " FontSize="12" Foreground="#333333"/>
+                <TextBlock Text="{Binding CellPressure, StringFormat={}{0:0.0}}" FontSize="12" FontWeight="Bold" Foreground="#2255AA"/>
+                <TextBlock Text=" bar" FontSize="12" Foreground="#333333"/>
+            </StackPanel>
+
+            <!-- 플롯 영역 : AppState.PlotWidth x PlotHeight(675x360)와 반드시 일치. 사용자 요청으로
+                 가로 10px 확대(시작위치 34->29로 5px 앞으로 이동)/세로 5px 축소(665x365 -> 675x360). -->
+            <Canvas Width="675" Height="360" Canvas.Left="29" Canvas.Top="16">
+                <!-- 수평 격자선 + y축(압력) 라벨 -->
+                <Line X1="0" Y1="0"   X2="675" Y2="0"   Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                <Line X1="0" Y1="120" X2="675" Y2="120" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                <Line X1="0" Y1="240" X2="675" Y2="240" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                <Line X1="0" Y1="360" X2="675" Y2="360" Stroke="#999999"/>
+                <!-- 사용자 요청 : max 압력 라벨을 아래로 20px(-3 -> 17) 옮긴다. -->
+                <TextBlock Text="{Binding ChartMaxPressureBar, StringFormat={}{0:0.0}}" Canvas.Left="-32" Canvas.Top="17"   Foreground="#8899AA" FontSize="12"/>
+                <TextBlock Text="0" Canvas.Left="-28" Canvas.Top="347"  Foreground="#8899AA" FontSize="12"/>
+
+                <!-- 수직 격자선 -->
+                <Line X1="225" Y1="0" X2="225" Y2="360" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                <Line X1="450" Y1="0" X2="450" Y2="360" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                <Line X1="673" Y1="0" X2="673" Y2="360" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+
+                <!-- 사용자 요청 : 가로축 끝(최댓값) 고정 라벨은 삭제 - 이제 축 자체가 실측 최대 시간에
+                     맞춰 늘어나고(AppState.AddChartPoint), 측정 중에는 곡선 끝점의 실시간 시간 라벨
+                     (MainHomeView.xaml.cs의 timeLabel)이 그 역할을 대신한다. -->
+
+                <!-- 레시피 블록별 누적 압력-시간 곡선(Dry=점선/Wet=실선, 과거 블록 40% 투명도 + 18pt 이름 라벨).
+                     Polyline/TextBlock은 코드비하인드에서 AppState.ChartUpdated 이벤트로 AppState.ChartBlocks를
+                     직접 그려 채운다(위 주석과 같은 이유로 바인딩 대신 코드비하인드 사용). -->
+                <Canvas x:Name="ChtMainSeriesLayer"/>
+            </Canvas>
+        </Canvas>
+
+        <!-- pn_Rcp : 158x389, 좌표(730,19) - 현재 로드된 recipe 요약(읽기전용). 배경 카드는 Bg_Main에 포함됨.
+             사용자 요청으로 cht_Main이 넓어진 만큼 시작위치를 20px 오른쪽으로, 폭을 20px 줄여
+             오른쪽 끝(888)은 그대로 유지. -->
+        <Canvas Canvas.Left="730" Canvas.Top="20" Width="158" Height="389">
+            <!-- 사용자 요청 : 패널을 탭하면 Rcp로 이동하던 투명 오버레이를 없앤다 - Rcp 화면 이동은
+                 이제 오른쪽 메뉴의 btn_Rcp(연필 아이콘, MainViewModel.NavigateCommand)로만 한다. -->
+            <TextBlock Text="Recipe Name" Canvas.Left="18" Canvas.Top="20" FontFamily="Pretendard" FontWeight="Bold" FontSize="17" Foreground="#2F63BF"/>
+            <!-- 사용자 요청 : 값 라벨은 오른쪽 정렬 + 위로 10px -->
+            <!-- 사용자 요청으로 값 라벨을 20px 더 왼쪽으로 이동 - 오른쪽 정렬(TextAlignment=Right)이므로
+                 Width를 20px 줄여(139->119) 오른쪽 정렬 기준선 자체를 왼쪽으로 옮긴다. -->
+            <!-- 사용자 요청 : 라벨-값 간격을 4항목 모두 5px씩 줄이고(Recipe Name: 33->28), Recipe Name
+                 값에서 다음 줄(N2 Pressure) 라벨까지의 간격은 N2 Pressure 자신의 라벨-값 간격(23->18)과
+                 같게 맞춘다. -->
+            <TextBlock Text="{Binding RecipeName}" Canvas.Left="17" Canvas.Top="40" Width="119" Height="20" FontSize="14" Foreground="#333333" TextTrimming="CharacterEllipsis" TextAlignment="Right"/>
+
+            <!-- 사용자 요청 : MBR Thickness/Diameter 표시 대신 N2 Pressure/Purge Cycle를 여기서 바로
+                 표시+편집한다. Interval Time도 읽기전용 텍스트에서 편집 가능한 값으로 바꾼다. 클릭하면
+                 DT 화면과 같은 key_pad 팝업이 뜬다(AppState.OpenKeypadCommand/OnKeypadEnter 참고).
+                 값은 AppState.N2PressureBar/PurgeCount/IntervalSec를 통해 CurrentRecipe에 바로 반영된다. -->
+            <!-- 사용자 요청 : N2/H2에서 뒤의 숫자를 화학식처럼 아래첨자로 표시. -->
+            <TextBlock Canvas.Left="18" Canvas.Top="80" FontFamily="Pretendard" FontWeight="Bold" FontSize="17" Foreground="#2F63BF"><Run Text="N"/><Run Text="2" FontSize="12" BaselineAlignment="Subscript"/><Run Text=" Pressure"/></TextBlock>
+            <Button Canvas.Left="17" Canvas.Top="105" Width="100" Height="26" FontSize="14" Foreground="#333333"
+                    Background="White" BorderBrush="#CCCCCC" BorderThickness="1" HorizontalContentAlignment="Right" Padding="0,0,4,0"
+                    Content="{Binding N2PressureBar, StringFormat={}{0} barg}"
+                    Command="{Binding OpenKeypadCommand}" CommandParameter="N2Pressure"/>
+
+            <!-- "Purge Cycle"로 변경(내부 변수명 PurgeCount는 그대로). -->
+            <TextBlock Text="Purge Cycle" Canvas.Left="18" Canvas.Top="150" FontFamily="Pretendard" FontWeight="Bold" FontSize="17" Foreground="#2F63BF"/>
+            <Button Canvas.Left="17" Canvas.Top="175" Width="119" Height="26" FontSize="14" Foreground="#333333"
+                    Background="White" BorderBrush="#CCCCCC" BorderThickness="1" HorizontalContentAlignment="Right" Padding="0,0,4,0"
+                    Content="{Binding PurgeCount, Mode=OneWay}"
+                    Command="{Binding OpenKeypadCommand}" CommandParameter="PurgeCycle"/>
+
+            <TextBlock Text="Interval Time" Canvas.Left="18" Canvas.Top="220" FontFamily="Pretendard" FontWeight="Bold" FontSize="17" Foreground="#2F63BF"/>
+            <Button Canvas.Left="17" Canvas.Top="245" Width="119" Height="26" FontSize="14" Foreground="#333333"
+                    Background="White" BorderBrush="#CCCCCC" BorderThickness="1" HorizontalContentAlignment="Right" Padding="0,0,4,0"
+                    Content="{Binding IntervalSec, StringFormat={}{0} sec}"
+                    Command="{Binding OpenKeypadCommand}" CommandParameter="IntervalTime"/>
+
+            <!-- 사용자 요청 : 측정 중 펌프(Dry/Wet) 유량값(ml/m)을 여기서 바로 설정한다 - DT 화면의
+                 Pump SV(AppState.SetPump)와는 서로 독립적인 값(AppState.MainFlowRate)이라 한쪽을
+                 바꿔도 다른 화면 값은 바뀌지 않는다. info.pcs에 별도로 저장/복원되고, WorkEngine이
+                 Main 측정 시 이 값(state.MainFlowRate)으로 펌프를 구동한다. 단, 여기는 "측정 시
+                 쓸 값을 입력"만 하는 곳이지 DT처럼 즉시 하드웨어를 구동하면 안 되므로("변수값 입력으로
+                 동작하면 안 됨" - 사용자 보고), key_pad target은 "Pump"가 아닌 "FlowRate"로 별도
+                 처리해 즉시 하드웨어 쓰기 호출 없이 값만 저장한다. -->
+            <TextBlock Text="Flow Rate" Canvas.Left="18" Canvas.Top="290" FontFamily="Pretendard" FontWeight="Bold" FontSize="17" Foreground="#2F63BF"/>
+            <Button Canvas.Left="17" Canvas.Top="315" Width="119" Height="26" FontSize="14" Foreground="#333333"
+                    Background="White" BorderBrush="#CCCCCC" BorderThickness="1" HorizontalContentAlignment="Right" Padding="0,0,4,0"
+                    Content="{Binding MainFlowRate, StringFormat={}{0:0} ml/m}"
+                    Command="{Binding OpenKeypadCommand}" CommandParameter="FlowRate"/>
+        </Canvas>
+
+        <!-- pn_subRcp : 877x162, 좌표(25,432) - tab_rcpList + Recipe Block 상세. 배경 흰 바는 Bg_Main에 포함됨.
+             사용자 요청으로 시작위치를 오른쪽 10px, 아래 10px 이동(10) -> 10px 추가 이동(20) -> 5px 추가
+             이동(25)했다. -->
+        <Canvas Canvas.Left="25" Canvas.Top="432" Width="877" Height="162">
+            <!-- 사용자 요청으로 높이(Top 여백)는 원래대로 복귀. 첫 블록은 기본 선택 상태(AppState가
+                 SyncBlocksFromRecipe에서 Blocks[0].IsActive=true로 시작)라 그 크기(27px)로 보인다.
+                 좌우 여백은 10블록이 꽉 찼을 때 오른쪽 끝 빈 공간이 크지 않도록 줄였다. -->
+            <DockPanel Margin="10,10,10,0">
+                <!-- 사용자 요청 : Rcp 화면처럼 맨 왼쪽에 Temp/Pressure/Dry-Wet 라벨 열을 둔다.
+                     각 행의 Height/Margin은 아래 블록 템플릿(pill Grid 44 -10, Pressure Grid 32,
+                     DryWet Grid 27 +12)과 동일하게 맞춰 라벨과 값의 세로 위치가 항상 일치하게 한다. -->
+                <StackPanel DockPanel.Dock="Left" Margin="0,0,15,0">
+                    <Grid Height="44" Margin="0,-10,0,0">
+                        <TextBlock Text="Temp" FontSize="14" FontWeight="Bold" Foreground="#2255AA" VerticalAlignment="Center"/>
+                    </Grid>
+                    <StackPanel Margin="0,12,0,0">
+                        <Grid Height="32">
+                            <TextBlock Text="Pressure" FontSize="14" FontWeight="Bold" Foreground="#2255AA" VerticalAlignment="Bottom"/>
+                        </Grid>
+                        <Grid Height="27" Margin="0,12,0,0">
+                            <TextBlock Text="Dry/Wet" FontSize="14" FontWeight="Bold" Foreground="#2255AA" VerticalAlignment="Bottom"/>
+                        </Grid>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- tab_rcpList + Recipe Block 상세를 블록별로 같은 세로 StackPanel에 묶어서(pill 위,
+                     상세 아래) 항상 서로 중심이 맞도록 한다 - 예전에는 두 ItemsControl을 따로 두어
+                     활성 블록의 pill 폭(Padding 차이)과 상세 라벨 폭이 서로 달라 블록마다 중심이
+                     어긋났다. 글자 크기는 TabFontSize(선택/측정 중인 블록만 27px, 나머지는 18px)를
+                     쓴다. 물방울 아이콘도 같은 크기로 맞춘다. -->
+                <ItemsControl ItemsSource="{Binding Blocks}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <!-- 사용자 요청으로 블록 간격(좌우 Margin)을 5px씩 줄임(14->9). -->
+                            <StackPanel Margin="9,0" HorizontalAlignment="Center" Opacity="{Binding TabOpacity}">
+                                <!-- 사용자 요청 : recipe block 크기(칸 높이)는 선택됐을 때(활성, 27px 폰트) 크기로
+                                     고정하고, 선택된 아이콘은 선택 안된 아이콘과 같은 세로 센터에 오도록 한다 -
+                                     Grid에 활성 pill 실제 높이(44px)만큼 고정 칸을 두고 Button을 그 안에서
+                                     VerticalAlignment=Center로 둔다. 그러면 활성/비활성 pill 크기가 달라도
+                                     항상 같은 중심선에 맞춰지고, 압력/Dry-Wet 등 아래 요소들의 시작 Y도
+                                     블록마다 흔들리지 않는다. pill을 10px 위로 올리는 기존 요청은 이 Grid의
+                                     Margin으로 옮겼다. -->
+                                <Grid Height="44" Margin="0,-10,0,0">
+                                    <Button Command="{Binding DataContext.SelectBlockCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                            CommandParameter="{Binding}"
+                                            Background="Transparent" BorderThickness="0" Padding="0"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Border Background="{Binding TempColor}" CornerRadius="14" Padding="{Binding TabPadding}">
+                                            <TextBlock Text="{Binding TempLabel}" FontSize="{Binding TabFontSize}" Foreground="White" FontWeight="Bold"/>
+                                        </Border>
+                                    </Button>
+                                </Grid>
+                                <!-- 사용자 요청으로 pill과 중복되는 온도 표시는 제거하고 압력/Dry-Wet만 남긴다.
+                                     온도(pill)-압력, 압력-dry/wet 사이 간격은 각각 12px로 맞춘다.
+                                     사용자 요청 : 압력/Dry-Wet 글자·아이콘은 활성(27px)/비활성(18px) 폰트
+                                     크기가 달라 그대로 쌓으면 줄마다 세로 위치가 어긋난다 - pill과 같은
+                                     방식으로 각 줄을 고정 높이 Grid + VerticalAlignment=Bottom에 넣어
+                                     크기와 무관하게 바닥선이 블록마다 항상 같은 가로 라인에 오도록 한다. -->
+                                <StackPanel Margin="0,12,0,0" HorizontalAlignment="Center">
+                                    <Grid Height="32">
+                                        <TextBlock Text="{Binding PressureLabel}" FontSize="{Binding TabFontSize}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Bottom" Foreground="#8899AA"/>
+                                    </Grid>
+                                    <Grid Height="27" Margin="0,12,0,0">
+                                        <Image Source="{Binding DryWetIcon}" Width="{Binding TabFontSize}" Height="{Binding TabFontSize}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Bottom" Stretch="Uniform"/>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </DockPanel>
+        </Canvas>
+
+        <!-- Work Start 완료 팝업 : 사용자 요청, DT 저장 완료 팝업(DtView.xaml)과 같은 방식. xlsx/pdf 두
+             파일을 아이콘 두 개(왼쪽=엑셀/오른쪽=PDF)로 각각 열 수 있다. -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="#88000000"
+              Visibility="{Binding WorkCompletePopupVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="420" MaxHeight="480" Background="White" CornerRadius="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Grid Margin="20">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="{Binding WorkCompletePopupTitle}" FontSize="16" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,10"/>
+                    <TextBlock Grid.Row="1" Text="{Binding WorkCompletedFileName}" FontSize="13" Foreground="#555555" TextWrapping="Wrap"/>
+                    <!-- 사용자 요청 : crossover 계산이 실패한 블록이 있으면 어느 블록에서 왜 실패했는지 여기에 표시한다. -->
+                    <Border Grid.Row="2" Background="#FFF3F3" BorderBrush="#E0B4B4" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,10,0,0"
+                            Visibility="{Binding HasWorkCompleteError, Converter={StaticResource BoolToVis}}">
+                        <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                            <TextBlock Text="{Binding WorkCompleteErrorSummary}" FontSize="12" Foreground="#B03030" TextWrapping="Wrap"/>
+                        </ScrollViewer>
+                    </Border>
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,16,0,0">
+                        <Button Width="100" Height="60" Margin="0,0,16,0" Background="#1D6F42" Foreground="White" BorderThickness="0"
+                                FontSize="16" FontWeight="Bold" Content="XLSX" ToolTip="엑셀로 열기"
+                                Command="{Binding OpenWorkXlsxCommand}"/>
+                        <Button Width="100" Height="60" Background="#C0392B" Foreground="White" BorderThickness="0"
+                                FontSize="16" FontWeight="Bold" Content="PDF" ToolTip="PDF로 열기"
+                                Command="{Binding OpenWorkPdfCommand}"/>
+                    </StackPanel>
+                    <Button Grid.Row="4" Content="닫기" Height="34" Margin="0,12,0,0"
+                            Background="#DDDDDD" Foreground="#333333" BorderThickness="0"
+                            Command="{Binding CloseWorkCompletePopupCommand}"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- key_pad : N2 Pressure/Fuzz Count/Interval Time 버튼 클릭시 표시. DtView.xaml의 key_pad
+             팝업과 동일한 구성(AppState.KeypadLeft/Top/Input/Visible 공유 상태 재사용). -->
+        <Button Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="Transparent" BorderThickness="0"
+                Focusable="False" FocusVisualStyle="{x:Null}"
+                Visibility="{Binding KeypadVisible, Converter={StaticResource BoolToVis}}"
+                Command="{Binding CloseKeypadCommand}"/>
+
+        <Canvas Canvas.Left="{Binding KeypadLeft}" Canvas.Top="{Binding KeypadTop}"
+                Visibility="{Binding KeypadVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="194" Height="24" Background="White" BorderBrush="#999999" BorderThickness="1" Canvas.Top="-28">
+                <TextBlock Text="{Binding KeypadInput}" FontSize="16" FontWeight="Bold" Foreground="#333333"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            </Border>
+
+            <Image Source="/img/key_pad.png" Width="194" Height="263" Stretch="Fill"/>
+
+            <!-- Row1 : C(0~67) / Enter(67~194), 높이 0~57 -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0" Canvas.Top="0" Width="67" Height="57"
+                    Command="{Binding KeypadClearCommand}"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67" Canvas.Top="0" Width="127" Height="57"
+                    Command="{Binding KeypadEnterCommand}"/>
+
+            <!-- Row2 : 1 2 3 (57~107) -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0"   Canvas.Top="57" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="1"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67"  Canvas.Top="57" Width="60" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="2"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="127" Canvas.Top="57" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="3"/>
+
+            <!-- Row3 : 4 5 6 (107~157) -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0"   Canvas.Top="107" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="4"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67"  Canvas.Top="107" Width="60" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="5"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="127" Canvas.Top="107" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="6"/>
+
+            <!-- Row4 : 7 8 9 (157~207) -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0"   Canvas.Top="157" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="7"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67"  Canvas.Top="157" Width="60" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="8"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="127" Canvas.Top="157" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="9"/>
+
+            <!-- Row5 : 0 . backspace (207~263) -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0"   Canvas.Top="207" Width="67" Height="56" Command="{Binding KeypadDigitCommand}" CommandParameter="0"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67"  Canvas.Top="207" Width="60" Height="56" Command="{Binding KeypadDigitCommand}" CommandParameter="."/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="127" Canvas.Top="207" Width="67" Height="56" Command="{Binding KeypadBackspaceCommand}"/>
+        </Canvas>
+    </Canvas>
+</UserControl>

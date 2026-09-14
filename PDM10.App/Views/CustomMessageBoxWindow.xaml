@@ -1,0 +1,21 @@
+<Window x:Class="PDM10.App.Views.CustomMessageBoxWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PERMEUS PDM10"
+        SizeToContent="WidthAndHeight" ResizeMode="NoResize"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        WindowStartupLocation="CenterOwner"
+        MouseLeftButtonDown="Root_MouseLeftButtonDown">
+    <!-- 사용자 요청 : 줄바꿈이 많은(예: 통신 연결 실패 목록) 메시지가 세로로 너무 길어 보여서
+         가로를 넓히고(420->600) 세로 줄바꿈을 줄인다. -->
+    <Border MinWidth="300" MaxWidth="600" Background="White" CornerRadius="6" Padding="20">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.35" Color="Black"/>
+        </Border.Effect>
+        <StackPanel>
+            <TextBlock x:Name="CaptionText" FontSize="15" FontWeight="Bold" Margin="0,0,0,8" TextWrapping="Wrap"/>
+            <TextBlock x:Name="MessageText" FontSize="13" Foreground="#333333" TextWrapping="Wrap" MaxWidth="560" Margin="0,0,0,18"/>
+            <StackPanel x:Name="ButtonPanel" Orientation="Horizontal" HorizontalAlignment="Right"/>
+        </StackPanel>
+    </Border>
+</Window>

@@ -1,0 +1,324 @@
+<UserControl x:Class="PDM10.App.Views.RcpView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d"
+             Width="927" Height="600">
+
+    <UserControl.Resources>
+
+        <Style x:Key="RcpLabel" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Pretendard"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="Foreground" Value="#2F63BF"/>
+        </Style>
+        <Style x:Key="RcpUnitLabel" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Pretendard"/>
+            <Setter Property="FontWeight" Value="Light"/>
+            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="Foreground" Value="#9DB2D7"/>
+        </Style>
+        <Style x:Key="RcpFileIconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+
+        <!-- 사용자 요청 : Recipe 화면의 모든 텍스트박스는 18px 글자, 오른쪽/세로 가운데 정렬,
+             글자 크기에 맞는(과하게 크지 않은) 높이(30px), 앞뒤(좌우) 여백 5px를 공통으로 쓴다. -->
+        <!-- 사용자 요청 : 텍스트박스를 누르면 기존 글자가 전부 선택된 상태로 시작해서, 이어서 키패드를
+             누르면(InsertAtCaret이 선택영역을 먼저 지우고 입력함) 처음부터 새로 입력한 것처럼 된다. -->
+        <Style x:Key="RcpTextBox" TargetType="TextBox">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Padding" Value="5,0"/>
+            <EventSetter Event="GotFocus" Handler="RcpTextBox_GotFocus"/>
+        </Style>
+
+        <!-- 사용자 요청 : Recipe 화면에서 선택된(활성) recipe block은 앞뒤 여백을 20px로,
+             나머지는 기존대로 5px로 - 블록 컨테이너의 Margin을 IsActive에 따라 전환한다. -->
+        <Style x:Key="RcpBlockContainer" TargetType="StackPanel">
+            <Setter Property="Margin" Value="5,0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                    <Setter Property="Margin" Value="20,0"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- pn_Keypad(img/keyboard_low.png) 위에 얹는 투명 히트영역 공통 스타일. Focusable=False로 두어
+             클릭해도 텍스트박스의 키보드 포커스가 유지되게 한다(코드비하인드에서 Keyboard.FocusedElement로 대상 판별).
+             ControlTemplate을 완전히 비워서 마우스 오버/눌림 시 기본 테마가 그리는 배경 하이라이트를 없앤다
+             (Background=Transparent만으로는 Fluent 테마의 호버/프레스 배경이 그대로 나타남).
+             주의 : ContentPresenter 혼자만 있으면 실제로 그려지는(hit-test 가능한) 영역이 없어서
+             (Background=Transparent를 줘도 템플릿이 참조하지 않으면 적용되지 않음) 마우스 클릭이
+             통과해버린다. Border에 TemplateBinding으로 Background를 연결해 투명이라도 전체 영역이
+             hit-test되게 한다. -->
+        <Style x:Key="KeyHit" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Foreground" Value="Transparent"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}">
+                            <ContentPresenter/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Canvas x:Name="Root" Width="927" Height="600">
+
+        <!-- 배경 : ui2.pdf "Bg_Rcp" 사용 -->
+        <Image Source="/img/bg_Rcp.png" Width="927" Height="600" Stretch="Fill"/>
+
+        <!-- pn_Rcp_View : 224x395, 좌표(0,-10) (ui2.pdf 기준 0,0에서 사용자 요청으로 라벨/텍스트박스 전체를
+             위로 10px 이동) -->
+        <Canvas Canvas.Left="0" Canvas.Top="-10" Width="224" Height="395">
+            <TextBlock Text="Recipe Name" Style="{StaticResource RcpLabel}" Canvas.Left="38" Canvas.Top="39"/>
+            <TextBox AutomationProperties.AutomationId="TbRcpName" Style="{StaticResource RcpTextBox}"     Text="{Binding RecipeName, UpdateSourceTrigger=PropertyChanged}"
+                     Canvas.Left="38" Canvas.Top="61" Width="152"/>
+
+            <TextBlock Text="MBR Thickness" Style="{StaticResource RcpLabel}" Canvas.Left="38" Canvas.Top="108"/>
+            <TextBox AutomationProperties.AutomationId="TbRcpMbrT" Style="{StaticResource RcpTextBox}"     Text="{Binding ThicknessUm, UpdateSourceTrigger=PropertyChanged}"
+                     Canvas.Left="38" Canvas.Top="130" Width="105"/>
+            <TextBlock Text="um" Style="{StaticResource RcpUnitLabel}" Canvas.Left="150" Canvas.Top="126"/>
+
+            <TextBlock Text="MBR Diameter" Style="{StaticResource RcpLabel}" Canvas.Left="38" Canvas.Top="167"/>
+            <TextBox AutomationProperties.AutomationId="TbRcpMbrD" Style="{StaticResource RcpTextBox}"     Text="{Binding DiameterMm, UpdateSourceTrigger=PropertyChanged}"
+                     Canvas.Left="38" Canvas.Top="189" Width="105"/>
+            <TextBlock Text="mm" Style="{StaticResource RcpUnitLabel}" Canvas.Left="150" Canvas.Top="190"/>
+
+            <!-- 사용자 요청 : DT 화면 하드웨어 설정의 Cell Volume을 Interval Time이 있던 이 자리로 옮겼다
+                 (Interval Time은 위쪽 A/B 위치로 이동, 아래 file 아이콘 근처 참고). -->
+            <TextBlock Text="Cell Volume" Style="{StaticResource RcpLabel}" Canvas.Left="38" Canvas.Top="232"/>
+            <!-- 사용자 요청 : 소수점이 이미 입력된 숫자 뒤에는 안 붙던 문제 - UpdateSourceTrigger=PropertyChanged면
+                 한 글자 입력할 때마다 바로 소스에 반영되고, 값이 바뀌면 그 즉시 바인딩이 텍스트를 다시
+                 읽어와 표시(재포맷)한다. 이 재포맷이 입력 도중의 "0." 같은 중간 상태와 경합해 마침표가
+                 사라져 보이는 원인이었다. 최종 검증/포맷은 이미 LostFocus 핸들러(TbRcpCellVolume_LostFocus)가
+                 전담하므로, 타이핑 중에는 바인딩이 아예 관여하지 않도록 기본값(LostFocus)으로 되돌린다. -->
+            <TextBox AutomationProperties.AutomationId="TbRcpCellVolume" Style="{StaticResource RcpTextBox}"     LostFocus="TbRcpCellVolume_LostFocus"
+                     Text="{Binding CellVolumeDm3}"
+                     Canvas.Left="38" Canvas.Top="254" Width="105"/>
+            <TextBlock Text="dm³" Style="{StaticResource RcpUnitLabel}" Canvas.Left="150" Canvas.Top="255"/>
+
+            <TextBlock Text="Material Type" Style="{StaticResource RcpLabel}" Canvas.Left="38" Canvas.Top="296"/>
+            <TextBox AutomationProperties.AutomationId="TbRcpMbrMT" Style="{StaticResource RcpTextBox}"     Text="{Binding MaterialType, UpdateSourceTrigger=PropertyChanged}"
+                     Canvas.Left="38" Canvas.Top="318" Width="152"/>
+
+            <TextBlock Text="Manufacturer" Style="{StaticResource RcpLabel}" Canvas.Left="38" Canvas.Top="360"/>
+            <TextBox AutomationProperties.AutomationId="TbRcpMbrMF" Style="{StaticResource RcpTextBox}"     Text="{Binding Manufacturer, UpdateSourceTrigger=PropertyChanged}"
+                     Canvas.Left="38" Canvas.Top="382" Width="152"/>
+        </Canvas>
+
+        <!-- 사용자 요청 : Interval Time 편집 UI는 Recipe 화면에서 없앤다 - Main 화면 요약 패널에서
+             편집한다(MainHomeView.xaml, AppState.IntervalSec). 값 자체(RcpViewModel.IntervalSec)는
+             저장/로드 시 유지되도록 그대로 둔다. -->
+
+        <!-- 파일 New / Open / Save : /img 폴더 이미지 사용 (ui2.pdf 좌표) -->
+        <Button AutomationProperties.AutomationId="BtnRcpFileNew" Style="{StaticResource RcpFileIconButton}"
+                Canvas.Left="712" Canvas.Top="16" Width="38" Height="46"
+                ToolTip="btn_rcpFileNew : 새로 만들기(전체 초기화)"
+                Command="{Binding FileNewCommand}">
+            <Image Source="/img/btn_rcpFileNew.png" Stretch="Uniform"/>
+        </Button>
+        <Button AutomationProperties.AutomationId="BtnRcpFileOpen" Style="{StaticResource RcpFileIconButton}"
+                Canvas.Left="770" Canvas.Top="24" Width="43" Height="34"
+                ToolTip="btn_rcpFileOpen : \Recipe 폴더에서 열기"
+                Command="{Binding FileOpenCommand}">
+            <Image Source="/img/btn_rcpFileOpen.png" Stretch="Uniform"/>
+        </Button>
+        <Button AutomationProperties.AutomationId="BtnRcpFileSave" Style="{StaticResource RcpFileIconButton}"
+                Canvas.Left="833" Canvas.Top="23" Width="38" Height="37"
+                ToolTip="btn_rcpFileSave : \Recipe 폴더에 저장"
+                Command="{Binding FileSaveCommand}">
+            <Image Source="/img/btn_rcpFileSave.png" Stretch="Uniform"/>
+        </Button>
+
+        <!-- pn_Keypad : 660x326, 좌표(224,80) (ui2.pdf) - img/keyboard_low.png(소문자)를 배경으로 쓰고
+             그 위에 투명 버튼을 얹어 포커스된 TextBox에 문자를 입력한다. SHIFT(caps lock)를 누르면
+             img/keyboard_up.png(대문자)로 바꾼다(KeyButton_Click의 SHIFT 케이스).
+             각 키의 Canvas.Left/Top/Width/Height는 keyboard_low.png를 픽셀 단위로 스캔(배경색 대비 여백 경계)해
+             측정한 실제 키 경계 값이다 - 균등분할 추정이 아니라 이미지와 정확히 일치한다. -->
+        <Canvas Canvas.Left="224" Canvas.Top="80" Width="660" Height="326">
+            <Image x:Name="ImgKeyboard" Source="/img/keyboard_low.png" Width="660" Height="326" Stretch="Fill"/>
+
+            <!-- Row1 : 1234567890 (y 0~72) -->
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="0"   Canvas.Top="0" Width="80" Height="72" Content="1" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="80"  Canvas.Top="0" Width="62" Height="72" Content="2" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="142" Canvas.Top="0" Width="63" Height="72" Content="3" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="205" Canvas.Top="0" Width="63" Height="72" Content="4" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="268" Canvas.Top="0" Width="63" Height="72" Content="5" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="331" Canvas.Top="0" Width="63" Height="72" Content="6" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="394" Canvas.Top="0" Width="63" Height="72" Content="7" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="457" Canvas.Top="0" Width="62" Height="72" Content="8" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="519" Canvas.Top="0" Width="63" Height="72" Content="9" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="582" Canvas.Top="0" Width="78" Height="72" Content="0" Click="KeyButton_Click"/>
+
+            <!-- Row2 : qwertyuiop (y 72~134) -->
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="0"   Canvas.Top="72" Width="80" Height="62" Content="q" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="80"  Canvas.Top="72" Width="62" Height="62" Content="w" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="142" Canvas.Top="72" Width="63" Height="62" Content="e" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="205" Canvas.Top="72" Width="63" Height="62" Content="r" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="268" Canvas.Top="72" Width="63" Height="62" Content="t" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="331" Canvas.Top="72" Width="64" Height="62" Content="y" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="395" Canvas.Top="72" Width="66" Height="62" Content="u" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="461" Canvas.Top="72" Width="60" Height="62" Content="i" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="521" Canvas.Top="72" Width="64" Height="62" Content="o" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="585" Canvas.Top="72" Width="75" Height="62" Content="p" Click="KeyButton_Click"/>
+
+            <!-- Row3 : asdfghjkl, 9키 (y 134~195) -->
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="0"   Canvas.Top="134" Width="111" Height="61" Content="a" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="111" Canvas.Top="134" Width="63"  Height="61" Content="s" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="174" Canvas.Top="134" Width="62"  Height="61" Content="d" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="236" Canvas.Top="134" Width="63"  Height="61" Content="f" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="299" Canvas.Top="134" Width="64"  Height="61" Content="g" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="363" Canvas.Top="134" Width="62"  Height="61" Content="h" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="425" Canvas.Top="134" Width="64"  Height="61" Content="j" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="489" Canvas.Top="134" Width="63"  Height="61" Content="k" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="552" Canvas.Top="134" Width="108" Height="61" Content="l" Click="KeyButton_Click"/>
+
+            <!-- Row4 : shift + zxcvbnm + backspace (y 195~256) -->
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="0"   Canvas.Top="195" Width="104" Height="61" Content="SHIFT" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="104" Canvas.Top="195" Width="70"  Height="61" Content="z" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="174" Canvas.Top="195" Width="62"  Height="61" Content="x" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="236" Canvas.Top="195" Width="63"  Height="61" Content="c" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="299" Canvas.Top="195" Width="63"  Height="61" Content="v" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="362" Canvas.Top="195" Width="64"  Height="61" Content="b" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="426" Canvas.Top="195" Width="63"  Height="61" Content="n" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="489" Canvas.Top="195" Width="70"  Height="61" Content="m" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="559" Canvas.Top="195" Width="101" Height="61" Content="BACKSPACE" Click="KeyButton_Click"/>
+
+            <!-- Row5 : space + . + enter (y 256~326). 사용자 요청으로 이미지(keyboard_low/up.png)가
+                 업데이트되어 이제 "." 키가 원본에 포함되어 있다 - 픽셀 스캔(y=290)으로 다시 측정한
+                 경계값(space 끝~419, . 430~483, enter 시작 492~)의 중간점을 히트박스 경계로 쓴다.
+                 기존에 자체 배경으로 그리던 임시 "." 버튼은 제거하고 다른 키와 동일한 투명 히트박스로 통일. -->
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="0"   Canvas.Top="256" Width="425" Height="70" Content="SPACE" Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="425" Canvas.Top="256" Width="62"  Height="70" Content="." Click="KeyButton_Click"/>
+            <Button Style="{StaticResource KeyHit}" Canvas.Left="487" Canvas.Top="256" Width="173" Height="70" Content="ENTER" Click="KeyButton_Click"/>
+        </Canvas>
+
+        <!-- Recipe Block 영역(pn_subRcp 동일 개념) : 877x162, 좌표(0,422) (ui2.pdf).
+             좌우 여백은 10블록이 꽉 찼을 때 오른쪽 끝 빈 공간이 크지 않도록 줄였다.
+             사용자 요청 : 전체를 10px 위로(Margin.Top 10->0), '+' 버튼을 pill과 같은
+             세로 중심(VerticalAlignment=Center)에 맞춘다. -->
+        <Canvas Canvas.Left="0" Canvas.Top="422" Width="877" Height="162">
+            <!-- 사용자 요청 : pill(온도 아이콘)과 그 아래 Temp/Pressure/Wet 값이 "하나의 recipe block"으로
+                 항상 같이 움직여야 한다 - 예전에는 pill 행과 값 행을 서로 다른 ItemsControl 두 개로
+                 나눠 그렸는데, 두 행에서 같은 블록이라도 pill의 실제 렌더링 폭(굵은 글씨+둥근 배경
+                 Padding)과 값의 렌더링 폭(가는 글씨, Padding 없음)이 서로 달라 블록이 늘어날수록
+                 누적으로 어긋났다. 그래서 pill+값을 같은 DataTemplate 안에 세로로 묶어 ItemsControl
+                 하나로 그린다 - 이러면 같은 블록의 pill과 값은 항상 같은 컨테이너 안에 있어 어긋날
+                 수가 없다. 블록 사이 여백은 앞뒤 5px씩(합 10px)을 이 컨테이너의 Margin으로 준다. -->
+            <DockPanel Margin="10,0,10,0">
+                <!-- 라벨 열 : 사용자 요청으로 맨 왼쪽 여백 15px. 위쪽은 pill 높이만큼 비워두고(스페이서,
+                     활성 pill의 실제 높이 44px에 맞춤) 그 아래 Temp/Pressure/Dry-Wet를 값의 세 줄과
+                     같은 높이(30px, 텍스트박스 높이와 일치)로 맞춰 표시한다. -->
+                <StackPanel DockPanel.Dock="Left" Margin="15,0,20,0">
+                    <Border Height="44"/>
+                    <TextBlock Text="Temp" Height="30" Margin="0,12,0,0" FontSize="18" Foreground="#2255AA" VerticalAlignment="Center"/>
+                    <TextBlock Text="Pressure" Height="30" Margin="0,4,0,0" FontSize="18" Foreground="#2255AA" VerticalAlignment="Center"/>
+                    <TextBlock Text="Dry/Wet" Height="30" Margin="0,4,0,0" FontSize="18" Foreground="#2255AA" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <!-- btn_rcpAdd : 좌표(830,450) -> pn_subRcp 기준 상대(830,28).
+                     사용자 요청 : 10개 다 차면 아이콘 아래 "Max" 글자를 18px로 표기하고, 앞(왼쪽)으로 15px 여백. -->
+                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="15,0,0,0">
+                    <Button AutomationProperties.AutomationId="BtnRcpAdd"
+                            Width="39" Height="39" HorizontalAlignment="Center"
+                            Background="Transparent" BorderThickness="0" FocusVisualStyle="{x:Null}"
+                            ToolTip="btn_rcpAdd : 블록 추가(최대 10개, 초기값 온도30/압력5/Wet)"
+                            Command="{Binding AddBlockCommand}">
+                        <Image Source="/img/btn_rcpAdd.png" Stretch="Uniform"/>
+                    </Button>
+                    <TextBlock Text="Max" FontSize="18" Foreground="#CC3333" HorizontalAlignment="Center"
+                               Margin="0,2,0,0" Visibility="{Binding MaxBlockLabelVisibility}"/>
+                </StackPanel>
+
+                <!-- tab_rcpList + 블록별 값 : 탭을 누르면 해당 블록이 활성화(확대/편집가능)된다.
+                     활성 블록만 편집 필드를 크게 표시하고 나머지는 컴팩트 미리보기(탭 눌러도
+                     활성화 가능) - 값은 모든 블록에서 항상 보인다. -->
+                <ItemsControl x:Name="BlockTabs" ItemsSource="{Binding Blocks}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <!-- 사용자 요청 : 블록 사이 여백은 기본 10px(좌우 5px씩), 선택된(활성) 블록만
+                                 앞뒤 20px로 - RcpBlockContainer 스타일의 DataTrigger(IsActive)가 처리한다.
+                                 pill과 값을 같은 StackPanel 안에 두고 둘 다 오른쪽 정렬해 항상 같은
+                                 블록으로 붙어 다니면서 서로 다른 폭이어도 오른쪽 기준으로 나란히 맞도록 한다. -->
+                            <StackPanel Style="{StaticResource RcpBlockContainer}" VerticalAlignment="Top">
+                                <!-- 사용자 요청 : 젤 왼쪽 Temp/Pressure/Dry-Wet 글자의 세로 좌표에 맞춰 아래
+                                     텍스트박스/아이콘 좌표를 맞춘다 - pill은 선택 여부에 따라 실제 렌더링
+                                     높이가 다르므로(활성 44px vs 비활성 30px), 높이를 라벨 스페이서와 같은
+                                     44px로 고정한 칸 안에 Bottom 정렬로 넣어서 pill 크기와 무관하게 바로
+                                     아래 Temp 행이 항상 같은 Y에서 시작하도록 한다. -->
+                                <Grid Height="44">
+                                    <Button Command="{Binding DataContext.SelectBlockCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                            CommandParameter="{Binding}"
+                                            Background="Transparent" BorderThickness="0" Padding="0"
+                                            HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                                        <Border Background="{Binding TempColor}" CornerRadius="14"
+                                                Padding="{Binding TabPadding}" Opacity="{Binding TabOpacity}">
+                                            <TextBlock Text="{Binding TempLabel}" Foreground="White" FontWeight="Bold" FontSize="{Binding TabFontSize}"/>
+                                        </Border>
+                                    </Button>
+                                </Grid>
+
+                                <StackPanel Visibility="{Binding ActiveLabelsVisibility}" Margin="0,12,0,0" HorizontalAlignment="Right">
+                                    <TextBox AutomationProperties.AutomationId="TbRcpTemp" Style="{StaticResource RcpTextBox}" Width="70"
+                                             HorizontalAlignment="Right" LostFocus="TbRcpTemp_LostFocus"
+                                             Text="{Binding Temperature, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <!-- 사용자 요청 : 숫자 뒤에 소수점이 안 붙던 문제(TbRcpCellVolume와 동일 원인) -
+                                         타이핑 중 실시간 재포맷과 경합하지 않도록 기본 트리거(LostFocus)로 되돌린다. -->
+                                    <TextBox AutomationProperties.AutomationId="TbRcpPres" Style="{StaticResource RcpTextBox}" Width="70" Margin="0,4,0,0"
+                                             HorizontalAlignment="Right" LostFocus="TbRcpPres_LostFocus"
+                                             Text="{Binding Pressure}"/>
+                                    <!-- 사용자 요청 : dry/wet, 삭제 아이콘도 오른쪽 정렬하고 2px 더 오른쪽으로 -->
+                                    <StackPanel Orientation="Horizontal" Margin="0,4,-2,0" HorizontalAlignment="Right">
+                                        <ToggleButton AutomationProperties.AutomationId="TogRcpDw"
+                                                      IsChecked="{Binding IsWet}" Width="40" Height="30"
+                                                      Background="Transparent" BorderThickness="0"
+                                                      Click="TogRcpDw_Click">
+                                            <Image Source="{Binding DryWetIcon}" Width="{Binding TabFontSize}" Height="{Binding TabFontSize}" Stretch="Uniform"/>
+                                        </ToggleButton>
+                                        <Button AutomationProperties.AutomationId="BtnRcpDel"
+                                                Width="40" Height="30" Margin="8,0,0,0"
+                                                FontFamily="Segoe MDL2 Assets" FontSize="{Binding TabFontSize}" Content="&#xE74D;" Foreground="#CC3333"
+                                                Background="Transparent" BorderThickness="0"
+                                                ToolTip="btn_rcpDel : 현재 블록 삭제"
+                                                Command="{Binding DataContext.DeleteBlockCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel Visibility="{Binding CompactVisibility}" Margin="0,12,0,0" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding TempLabel}" Height="30" FontSize="{Binding TabFontSize}"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#8899AA"/>
+                                    <TextBlock Text="{Binding PressureLabel}" Height="30" Margin="0,4,0,0" FontSize="{Binding TabFontSize}"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#8899AA"/>
+                                    <!-- 사용자 요청 : 이 아이콘도 맨 왼쪽 "Dry/Wet" 글자와 같은 세로 좌표/높이(30px)에
+                                         맞춘다 - 아이콘 자체 크기(TabFontSize)와 행 높이(30)를 분리해 Grid로 감싼다. -->
+                                    <Grid Height="30" Margin="0,4,0,0">
+                                        <Image Source="{Binding DryWetIcon}" Width="{Binding TabFontSize}" Height="{Binding TabFontSize}"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center" Stretch="Uniform"/>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </DockPanel>
+        </Canvas>
+    </Canvas>
+</UserControl>

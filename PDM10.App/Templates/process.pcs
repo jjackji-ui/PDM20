@@ -1,0 +1,18 @@
+; ===== 공정 기본값 (Default Process Parameters, \ref\sw.md "공정 기본값" 절 참고) =====
+; 온도 도달 판정: CH1(Cell) 목표온도 ±1도, 계산 윈도우(압력): ±0.5bar
+; DT 라인은 더 이상 쓰이지 않는다(열평형 판정이 고정 대기시간 대신 CH2(W-Tank) 1시간 무변화 조건으로
+; 바뀌어 WorkEngine.RunProcessPcsAsync가 값을 읽지 않고 무시함) - 이전 파일과의 호환을 위해 라인만 남겨둠.
+DT 60
+
+; ===== 예비동작(질소 purging) - recipe.rcp 수행 전 준비상태 점검 =====
+; 사용자 요청 : 아래 사이클은 1회만 기술한다 - 실제 반복 횟수는 Recipe 화면(Main 화면 요약 패널)의
+; Fuzz Count(질소 퍼지 반복 횟수)를 따르며, WorkEngine.RunProcessPcsAsync가 그 값만큼 반복 실행한다.
+; SPT의 목표압력 숫자도 더 이상 여기서 읽지 않고 Recipe의 N2 Pressure 값을 대신 사용한다(무시됨).
+VN 1 ; 질소 벨브 열기
+SPT 5 ; 탱크 압력 설정 (Recipe의 N2 Pressure 값을 목표로 캘리브레이션 곡선(PredictN2ValveOpenSeconds)이
+       ; 예측한 시간만큼 대기 후 다음 라인 수행 - 이 숫자 자체는 무시됨, 센서로 직접 확인하지 않음)
+VN 0 ; 질소 벨브 닫기
+; 이 다음 순서(Vent 폐쇄 -> Cell 개방 5초 대기 -> Cell 폐쇄+Vent 개방 5초 대기를 고정 3번 반복 ->
+; 매 회차 끝마다 Cell+Vent 모두 열어 Tank/Cell 완전 배기)는 Fuzz Count 회차별 반복 구조가 이 파일의
+; 단순 라인 실행 방식으로 표현할 수 없어 WorkEngine.RunProcessPcsAsync에 고정 구현되어 있다.
+; Recipe 시작

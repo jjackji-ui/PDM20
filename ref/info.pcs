@@ -1,0 +1,7 @@
+PMS-2608-PDM1 ; Serial No
+Permeus ; org_name (사용기관)
+Kim Hwajung ; contact	(담당자)
+khj@permeus.kr ; email (이메일)
+jeong Kim ; operator (측정자)
+m_sRawFName ; 마지막 작업한 결과 파일 이름
+m_sRcpName ; Recipe Name 마지막 작업한 recipe 파일명

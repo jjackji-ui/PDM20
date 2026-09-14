@@ -1,0 +1,194 @@
+﻿(*********************************************
+
+  Import-Export
+  Version   := RSLogix 5000 v33.01
+  Owner     := , 
+  Exported  := Tue Oct 29 15:56:36 2024
+
+  Note:  File encoded in UTF-8.  Only edit file in a program 
+         which supports UTF-8 (like Notepad, not Wordpad).
+
+**********************************************)
+IE_VER := 2.24;
+
+CONTROLLER ARIO_CompactLogix5380_5069_EthernetIP (Description := "Sample program to communicate with Autonics Remote IO - ARIO Series.",
+                                                  ProcessorType := "5069-L320ER",
+                                                  Major := 33,
+                                                  CommPath := "AB_ETHIP-1\192.168.2.10",
+                                                  RedundancyEnabled := 0,
+                                                  KeepTestEditsOnSwitchOver := 0,
+                                                  SecurityCode := 0,
+                                                  ChangesToDetect := 16#ffff_ffff_ffff_ffff,
+                                                  SFCExecutionControl := "CurrentActive",
+                                                  SFCRestartPosition := "MostRecent",
+                                                  SFCLastScan := "DontScan",
+                                                  SerialNumber := 16#d051_3892,
+                                                  MatchProjectToController := No,
+                                                  CanUseRPIFromProducer := No,
+                                                  InhibitAutomaticFirmwareUpdate := 0,
+                                                  PassThroughConfiguration := EnabledWithAppend,
+                                                  DownloadProjectDocumentationAndExtendedProperties := Yes,
+                                                  ReportMinorOverflow := 0,
+                                                  EtherNetIPMode := "A1/A2: Dual-IP",
+                                                  AutoDiagsEnabled := 1,
+                                                  WebServerEnabled := 0)
+	MODULE Local (Parent := "Local",
+	              ParentModPortId := 1,
+	              CatalogNumber := "5069-L320ER",
+	              Vendor := 1,
+	              ProductType := 14,
+	              ProductCode := 217,
+	              Major := 33,
+	              Minor := 12,
+	              ChassisSize := 17,
+	              Slot := 0,
+	              Mode := 2#0000_0000_0000_0001,
+	              CompatibleModule := 0,
+	              KeyMask := 2#0000_0000_0000_0000)
+	END_MODULE
+
+	MODULE ARIO_C_EI (Parent := "Local",
+	                  ParentModPortId := 4,
+	                  CatalogNumber := "ARIO",
+	                  Vendor := 801,
+	                  ProductType := 12,
+	                  ProductCode := 202,
+	                  Major := 1,
+	                  Minor := 2,
+	                  PortLabel := "A2",
+	                  NodeAddress := "192.168.2.3",
+	                  Mode := 2#0000_0000_0000_0000,
+	                  CompatibleModule := 1,
+	                  KeyMask := 2#0000_0000_0001_1111,
+	                  SafetyEnabled := 0)
+			ExtendedProp := [[[___<public><PL>01<Version Name=$Q1.03$Q/><Connection Name=$Q_200424012C642C65$Q Format=$Q0$Q/></PL><CatNum>ARIO</CatNum></public>___]]]
+			CONNECTION _200424012C642C65 (Rate := 20000,
+			                              InputSize := 21,
+			                              OutputSize := 9,
+			                              EventID := 0,
+			                              Priority := Scheduled,
+			                              InputConnectionType := Unicast,
+			                              InputProductionTrigger := Cyclic,
+			                              ConnectionPath := "20 04 24 01 2c 64 2c 65",
+			                              InputTagSuffix := "I",
+			                              OutputTagSuffix := "O")
+					InputData (COMMENT.CONNECTIONFAULTED := "0 = Connection OK, 1 = Connection Failed",
+            COMMENT.DATA := "ARIO Input Modules",
+            COMMENT.DATA[0] := "DI08N Digital Inputs",
+            COMMENT.DATA[0].0 := "DI08N, Channel 1",
+            COMMENT.DATA[0].1 := "DI08N, Channel 2",
+            COMMENT.DATA[0].2 := "DI08N, Channel 3",
+            COMMENT.DATA[0].3 := "DI08N, Channel 4",
+            COMMENT.DATA[0].4 := "DI08N, Channel 5",
+            COMMENT.DATA[0].5 := "DI08N, Channel 6",
+            COMMENT.DATA[0].6 := "DI08N, Channel 7",
+            COMMENT.DATA[0].7 := "DI08N, Channel 8",
+            COMMENT.DATA[1] := "AI04C2, Channel 1, High Byte",
+            COMMENT.DATA[2] := "AI04C2, Channel 1, Low Byte",
+            COMMENT.DATA[3] := "AI04C2, Channel 2, High Byte",
+            COMMENT.DATA[4] := "AI04C2, Channel 2, Low Byte",
+            COMMENT.DATA[5] := "AI04C2, Channel 3, High Byte",
+            COMMENT.DATA[6] := "AI04C2, Channel 3, Low Byte",
+            COMMENT.DATA[7] := "AI04C2, Channel 4, High Byte",
+            COMMENT.DATA[8] := "AI04C2, Channel 4, Low Byte",
+            COMMENT.DATA[9] := "AI04TC, Channel 1, High Byte",
+            COMMENT.DATA[10] := "AI04TC, Channel 1, Low Byte",
+            COMMENT.DATA[11] := "AI04TC, Channel 2, High Byte",
+            COMMENT.DATA[12] := "AI04TC, Channel 2, Low Byte",
+            COMMENT.DATA[13] := "AI04TC, Channel 3, High Byte",
+            COMMENT.DATA[14] := "AI04TC, Channel 3, Low Byte",
+            COMMENT.DATA[15] := "AI04TC, Channel 4, High Byte",
+            COMMENT.DATA[16] := "AI04TC, Channel 4, Low Byte",
+            ExternalAccess := Read Only) := [0,[0,0,0,0,0,-109,28,0,0,-16,0,24,121,24,121,24,121]];
+					OutputData (Description := "ARIO Output Modules",
+            COMMENT.DATA[0] := "DO08N Digital Outputs",
+            COMMENT.DATA[0].0 := "DO08N, Channel 1",
+            COMMENT.DATA[0].1 := "DO08N, Channel 2",
+            COMMENT.DATA[0].2 := "DO08N, Channel 3",
+            COMMENT.DATA[0].3 := "DO08N, Channel 4",
+            COMMENT.DATA[0].4 := "DO08N, Channel 5",
+            COMMENT.DATA[0].5 := "DO08N, Channel 6",
+            COMMENT.DATA[0].6 := "DO08N, Channel 7",
+            COMMENT.DATA[0].7 := "DO08N, Channel 8",
+            COMMENT.DATA[1] := "AO08N, Channel 1, High Byte",
+            COMMENT.DATA[2] := "AO08N, Channel 1, Low Byte",
+            COMMENT.DATA[3] := "AO08N, Channel 2, High Byte",
+            COMMENT.DATA[4] := "AO08N, Channel 2, Low Byte",
+            COMMENT.DATA[5] := "AO08N, Channel 3, High Byte",
+            COMMENT.DATA[6] := "AO08N, Channel 3, Low Byte",
+            COMMENT.DATA[7] := "AO08N, Channel 4, High Byte",
+            COMMENT.DATA[8] := "AO08N, Channel 4, Low Byte") := [[0,0,0,-120,19,0,2,0,2]];
+			END_CONNECTION
+
+	END_MODULE
+
+	TAG
+	END_TAG
+
+	PROGRAM MainProgram (MAIN := "MainRoutine",
+	                     MODE := 0,
+	                     DisableFlag := 0,
+	                     UseAsFolder := 0)
+		TAG
+			CombinedValue : DINT (RADIX := Decimal,
+			            ExternalAccess := Read Only) := 5000;
+			Current_Analog_Inp_3 : INT (RADIX := Decimal,
+			            ExternalAccess := Read Only) := 7315;
+			RequestedVoltOut2 : DINT (RADIX := Decimal,
+			            ExternalAccess := Read Only) := 5000;
+			TC_1 : INT (RADIX := Decimal,
+			            ExternalAccess := Read Only) := 240;
+			TemperatureC : INT (Description := "Temperature in C",
+			            RADIX := Decimal,
+			            ExternalAccess := Read Only) := 24;
+			TemperatureF : INT (Description := "Temperature in F",
+			            RADIX := Decimal,
+			            ExternalAccess := Read Only) := 75;
+		END_TAG
+
+		ROUTINE MainRoutine 
+				N: XIC(ARIO_C_EI:I.Data[0].0)OTE(ARIO_C_EI:O.Data[0].0);
+				RC: "AI04C2: Current analog input 3$N"
+				    "";
+				N: BTD(ARIO_C_EI:I.Data[5],0,Current_Analog_Inp_3,0,8)BTD(ARIO_C_EI:I.Data[6],0,Current_Analog_Inp_3,8,8);
+				RC: "AI04TC: Thermocouple Input 1$N"
+				    "+ Conversion from Celsius to Fahrenheit$N"
+				    "F=(C*1.8)+32";
+				N: BTD(ARIO_C_EI:I.Data[9],0,TC_1,0,8)BTD(ARIO_C_EI:I.Data[10],0,TC_1,8,8)[DIV(TC_1,10,TemperatureC) ,CPT(TemperatureF,(TC_1*1.8)/10+32) ];
+				RC: "Analog voltage output 2:$N"
+				    "High Byte: Shift to the upper 8 bits$N"
+				    "Low Byte: Place in lthe lower bits";
+				N: MOV(RequestedVoltOut2,CombinedValue)BTD(CombinedValue,0,ARIO_C_EI:O.Data[3],0,8)BTD(CombinedValue,8,ARIO_C_EI:O.Data[4],0,8);
+		END_ROUTINE
+
+		CHILD_PROGRAMS
+		END_CHILD_PROGRAMS
+
+	END_PROGRAM
+
+	TASK MainTask (Type := CONTINUOUS,
+	               Rate := 10,
+	               Priority := 10,
+	               Watchdog := 500,
+	               DisableUpdateOutputs := No,
+	               InhibitTask := No)
+			MainProgram;
+	END_TASK
+
+CONFIG CST(SystemTimeMasterID := 0) END_CONFIG
+
+CONFIG EthernetPort1(Label := "A1",
+	                             PortEnabled := 1) END_CONFIG
+
+CONFIG EthernetPort2(Label := "A2",
+	                             PortEnabled := 1) END_CONFIG
+
+CONFIG TimeSynchronize(Priority1 := 128,
+	                                 Priority2 := 128,
+	                                 PTPEnable := 1) END_CONFIG
+
+CONFIG WallClockTime(LocalTimeAdjustment := 0,
+	                     TimeZone := 0) END_CONFIG
+
+END_CONTROLLER
+

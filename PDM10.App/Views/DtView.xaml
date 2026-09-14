@@ -1,0 +1,716 @@
+<UserControl x:Class="PDM10.App.Views.DtView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:common="clr-namespace:PDM10.App.Common"
+             mc:Ignorable="d"
+             Width="927" Height="600">
+
+    <UserControl.Resources>
+        <common:OnOffColorConverter x:Key="OnOff"/>
+        <common:OnOffOpacityConverter x:Key="OnOffOpacity"/>
+        <common:BoolToWetDryConverter x:Key="WetDryText"/>
+        <common:BoolToOnOffConverter x:Key="OnOffText"/>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <!-- IO 모니터 팝업 공통 스타일 -->
+        <Style x:Key="IoSectionTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="#2255AA"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+        <Style x:Key="IoChannelLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="#666666"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+        </Style>
+        <!-- 사용자 요청 : 터치 화면이라 마우스오버가 의미 없는데, 이 스타일이 App.xaml의 전역 Button
+             기본 스타일(마우스오버/눌림 하이라이트 없앤 Template)을 상속하지 않고 있어서(BasedOn 누락)
+             OS 기본 Button 테마의 마우스오버 효과가 그대로 보이던 문제 - BasedOn을 추가해 상속받는다. -->
+        <Style x:Key="IoOnOffButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Width" Value="72"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        </Style>
+
+        <Style x:Key="ImgToggleButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <!-- 사용자 요청 : Tank/Cell Pressure PV 라벨(B/C)을 온도 PV 라벨(A, lb_dtTemp)과 같은
+             굵기/색으로 통일. -->
+        <Style x:Key="DtValueLabel" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Pretendard"/>
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="#2255AA"/>
+        </Style>
+        <Style x:Key="DtValueBox" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#B7C2D9"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+
+        <!-- key_pad(img/key_pad.png) 위의 투명 히트영역 공통 스타일. ControlTemplate을 비워서
+             마우스 오버/눌림 시 기본 테마 배경 하이라이트가 나타나지 않게 한다.
+             주의 : ContentPresenter 혼자만 있으면 실제로 그려지는(hit-test 가능한) 영역이 없어서
+             (Background=Transparent를 줘도 템플릿이 참조하지 않으면 적용되지 않음) 마우스 클릭이
+             통과해버린다. Border에 TemplateBinding으로 Background를 연결해 투명이라도 전체 영역이
+             hit-test되게 한다. -->
+        <Style x:Key="PadHit" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="Transparent"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}">
+                            <ContentPresenter/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <!-- 사용자 요청 : Main 측정 중에는 DT 화면에서 값은 보이되(바인딩은 IsEnabled와 무관하게 계속 갱신)
+         조작은 전부 막는다(수행중인 작업과 충돌 방지) - 화면 전체(Root)를 AppState.IsIdle로 묶는다. -->
+    <Canvas x:Name="Root" Width="927" Height="600" IsEnabled="{Binding IsIdle}">
+
+        <!-- 배경 : ui2.pdf "Bg_userC_DT" 사용 (Vent/N2/H2 태그, 배관, 탱크/셀/펌프 도형이 배경에 포함됨) -->
+        <Image Source="/img/bg_DT.png" Width="927" Height="600" Stretch="Fill"/>
+
+        <!-- btn_dtSettings : IP/Port/COM 설정 팝업(hwconfig.txt). ui2.pdf에는 없는 요소라 배경 그림이
+             비어있는 좌상단 여백에 작은 아이콘으로만 배치.
+             사용자 요청 : 비밀번호(0510)로 잠긴 상태로 시작한다 - 잠긴 동안 아주 흐리게(Opacity 0.35)
+             표시하고, 누르면 원래 팝업 대신 key_pad로 비밀번호를 받는다(AppState.OpenSettingsCommand).
+             풀리면(IsAdvancedUnlocked=true) 진하게(Opacity 1.0) 바뀌고 원래 기능을 그대로 쓴다. -->
+        <Button AutomationProperties.AutomationId="BtnDtSettings"
+                Canvas.Left="24" Canvas.Top="24" Width="48" Height="44"
+                Background="Transparent" BorderThickness="0"
+                Opacity="{Binding IsAdvancedUnlocked, Converter={StaticResource OnOffOpacity}}"
+                FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="#8899AA"
+                Content="&#xE713;" ToolTip="하드웨어 설정"
+                Command="{Binding OpenSettingsCommand}"/>
+
+        <!-- btn_dtIoMonitor : ARIO 전체 AI/DI/DO + 펌프/온도컨트롤러 PV·SV·On/Off를 한번에 보여주는 진단 팝업.
+             ui2.pdf에는 없는 요소라 btn_dtSettings 옆 여백에 배치. btn_dtSettings와 동일한 비밀번호 잠금 공유. -->
+        <Button AutomationProperties.AutomationId="BtnDtIoMonitor"
+                Canvas.Left="78" Canvas.Top="24" Width="48" Height="44"
+                Background="Transparent" BorderThickness="0"
+                Opacity="{Binding IsAdvancedUnlocked, Converter={StaticResource OnOffOpacity}}"
+                FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="#8899AA"
+                Content="&#xE8A9;" ToolTip="I/O 모니터"
+                Command="{Binding OpenIoMonitorCommand}"/>
+
+        <!-- btn_dtTm22cbParams : TM2-22CB CH1 전체 파라미터를 IO 모니터와 같은 방식(큰 화면)으로 보여주는
+             진단 팝업. 사용자 요청 : 로딩 시 자동으로 읽어서 팝업으로 보여주던 진단값을 여기로 옮김. -->
+        <Button AutomationProperties.AutomationId="BtnDtTm22cbParams"
+                Canvas.Left="132" Canvas.Top="24" Width="48" Height="44"
+                Background="Transparent" BorderThickness="0"
+                Opacity="{Binding IsAdvancedUnlocked, Converter={StaticResource OnOffOpacity}}"
+                FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="#8899AA"
+                Content="&#xE9D9;" ToolTip="통신 파라미터"
+                Command="{Binding OpenTm22cbParamsCommand}"/>
+
+        <!-- btn_dtGasAutoMode : 가스 Auto 모드 토글. 켜져 있으면 Tank/Cell 텍스트박스가 활성화되고
+             N2/H2/Cell 밸브가 목표압력에 맞춰 자동으로 열고/닫는다(꺼져 있으면 순수 수동 토글, 기본값).
+             밸브/LED와 같은 방식으로 켜져 있는 동안 깜빡인다(GasAutoModeOpacity). -->
+        <Button AutomationProperties.AutomationId="BtnDtGasAutoMode"
+                Canvas.Left="695" Canvas.Top="20" Width="48" Height="44"
+                Background="Transparent" BorderThickness="0"
+                Opacity="{Binding GasAutoModeOpacity}"
+                ToolTip="가스 Auto 모드"
+                Command="{Binding ToggleGasAutoModeCommand}">
+            <Image Source="/img/Auto.png" Stretch="Uniform"/>
+        </Button>
+
+        <!-- btn_dtSave : Cell Pressure(AI02) 수동 1분 기록 -> mainWin Work Start와 동일한 출력.xlsx/PDF 저장.
+             사용자 요청 : Recipe 화면의 저장 아이콘(btn_rcpFileSave.png)을 재사용. 저장 중에는
+             DtSaveIconOpacity가 1.0<->0.35로 점멸(400ms)한다. 사용자 요청으로 btn_dtSettings/btn_dtIoMonitor
+             옆에서 LED 패널 왼쪽 빈 공간(A 위치)으로 옮겼다. -->
+        <Button AutomationProperties.AutomationId="BtnDtSave"
+                Canvas.Left="755" Canvas.Top="20" Width="48" Height="44"
+                Background="Transparent" BorderThickness="0"
+                Opacity="{Binding DtSaveIconOpacity}"
+                ToolTip="Cell Pressure 저장(최소 1분) - 저장 중 다시 누르면 중지"
+                Command="{Binding SaveDtCommand}">
+            <Image Source="/img/btn_rcpFileSave.png" Stretch="Uniform"/>
+        </Button>
+        <!-- btn_dtSave 중심(755+48/2=779)에 맞춰 Width=140, Left=779-70=709으로 가운데 정렬 -->
+        <TextBlock Text="saving..." FontSize="18" FontWeight="Bold" Foreground="#8899AA"
+                   Width="140" TextAlignment="Center"
+                   Canvas.Left="709" Canvas.Top="66"
+                   Visibility="{Binding IsDtSaving, Converter={StaticResource BoolToVis}}"/>
+
+        <!-- lb_dtEmg : 비상 경광등, 좌표(501,55) (ui2.pdf) -->
+        <Image Source="{Binding EmgImage}" Canvas.Left="501" Canvas.Top="55" Width="67" Height="56" Stretch="Uniform"/>
+
+        <!-- btn_dtVent : Vent 밸브, 좌표(276,94), 94x67 (ui2.pdf) -->
+        <Button AutomationProperties.AutomationId="BtnDtVent" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="276" Canvas.Top="94" Width="94" Height="67"
+                Command="{Binding ToggleVentCommand}">
+            <Image Source="{Binding VentImage}" Stretch="Uniform"/>
+        </Button>
+
+        <!-- btn_dtN2 : N2 밸브, 좌표(141,208) (ui2.pdf) -->
+        <Button AutomationProperties.AutomationId="BtnDtN2" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="141" Canvas.Top="208" Width="94" Height="67"
+                Command="{Binding ToggleN2Command}">
+            <Image Source="{Binding N2Image}" Stretch="Uniform"/>
+        </Button>
+
+        <!-- btn_dtH2 : H2 밸브, 좌표(141,319) (ui2.pdf) -->
+        <Button AutomationProperties.AutomationId="BtnDtH2" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="141" Canvas.Top="319" Width="94" Height="67"
+                Command="{Binding ToggleH2Command}">
+            <Image Source="{Binding H2Image}" Stretch="Uniform"/>
+        </Button>
+
+        <!-- btn_dtCell : Cell 솔레노이드, 좌표(627,159) (ui2.pdf) -->
+        <Button AutomationProperties.AutomationId="BtnDtCell" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="627" Canvas.Top="159" Width="94" Height="67"
+                Command="{Binding ToggleCellCommand}">
+            <Image Source="{Binding CellImage}" Stretch="Uniform"/>
+        </Button>
+
+        <!-- btn_dtFan : on/off 이미지 폭이 달라(56x100 / 30x100) 좌측 기준으로 폭이 늘어난다. 세로 위치는
+             사용자 요청으로 345px. 사용자 요청 : Stretch="None"이던 이전 방식은 이미지의 DPI 메타데이터
+             (Figma 내보내기 72dpi) 때문에 96/72배로 커져 보였다 - Width/Height를 실제 픽셀 크기로 직접
+             지정하고 Stretch="Uniform"으로 바꿔 DPI 영향 없이 원본 크기(높이 100px)로 그린다. -->
+        <Button AutomationProperties.AutomationId="BtnDtFan" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="400" Canvas.Top="345"
+                Command="{Binding ToggleFanCommand}">
+            <Image Source="{Binding FanImage}" Width="{Binding FanImageWidth}" Height="100" Stretch="Uniform"/>
+        </Button>
+
+        <!-- btn_dtRd / Yl / Gn / Bl : LED 상태 선택(상호배타), 38x32, bg_DT.png의 둥근 테두리(pill,
+             x:833~881,y:23~216) 안에 Red-Yellow-Green-Blue 순으로 세로 배열(사용자 요청, 4등분 균등 간격).
+             io.md: DO06=R/DO07=G/DO08=B RGB 조합 표시등이라 Yellow는 R+G를 동시에 켜서 만든다(AppState.LedStatus). -->
+        <Button AutomationProperties.AutomationId="BtnDtRd" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="839" Canvas.Top="38" Width="38" Height="32"
+                Command="{Binding SelectLedRedCommand}">
+            <Image Source="{Binding RdImage}" Stretch="Uniform"/>
+        </Button>
+        <Button AutomationProperties.AutomationId="BtnDtYl" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="839" Canvas.Top="82" Width="38" Height="32"
+                Command="{Binding SelectLedYellowCommand}">
+            <Image Source="{Binding BlImage}" Stretch="Uniform"/>
+        </Button>
+        <Button AutomationProperties.AutomationId="BtnDtGn" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="839" Canvas.Top="126" Width="38" Height="32"
+                Command="{Binding SelectLedGreenCommand}">
+            <Image Source="{Binding GnImage}" Stretch="Uniform"/>
+        </Button>
+        <Button AutomationProperties.AutomationId="BtnDtBl" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="839" Canvas.Top="170" Width="38" Height="32"
+                Command="{Binding SelectLedBlueCommand}">
+            <Image Source="{Binding BlueImage}" Stretch="Uniform"/>
+        </Button>
+
+        <!-- lb_dtTP(PV) / tb_dtTP(SV) : 좌표(571,304)/(661,304) - 18px, 원래(671)보다 왼쪽으로 10px 이동.
+             lb_dtTP는 AI01 실측값(TankPressure)을 그대로 보여주는 읽기전용 라벨이고, tb_dtTP는 사용자가
+             key_pad로 입력하는 설정값(SetTankPressure)이다 - 서로 독립적이며 AI01 값이 tb_dtTP를
+             덮어쓰지 않는다(사용자 요청). N2/H2 밸브는 TankPressure가 SetTankPressure(N2는 4.5bar
+             한도)에 도달하면 자동으로 잠긴다(AppState.CheckTankPressureInterlock). -->
+        <!-- Tank 아이콘 위 "Tank P" 캡션 자리에 AI01 환산 압력값을 직접 표시(소수 첫째자리, 18px).
+             사용자 요청으로 아래로 10px 이동. -->
+        <TextBlock Text="{Binding TankPressure, StringFormat={}{0:0.0}}" Style="{StaticResource DtValueLabel}" FontSize="18"
+                   Canvas.Left="571" Canvas.Top="312" Width="51" Height="28" TextAlignment="Center" VerticalAlignment="Center"/>
+        <!-- 사용자 요청 : 가스 Auto 모드가 켜져 있을 때만 편집 가능하다. -->
+        <Button AutomationProperties.AutomationId="TbDtTP" Canvas.Left="661" Canvas.Top="304" Width="51" Height="28"
+                Content="{Binding TankPDisplayText}" Background="White" BorderBrush="#B7C2D9" BorderThickness="1" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
+                HorizontalContentAlignment="Right" Padding="5,0" IsEnabled="{Binding GasAutoMode}"
+                FocusVisualStyle="{x:Null}" Command="{Binding OpenTankPKeypadCommand}"/>
+
+        <!-- lb_dtCP(PV) / tb_dtCP(SV) : 좌표(769,349)/(849,349) - 18px, 원래(869)보다 왼쪽으로 20px 이동.
+             lb_dtCP는 AI02 실측값(CellPressure)을 그대로 보여주는 읽기전용 라벨이고, tb_dtCP는 사용자가
+             key_pad로 입력하는 설정값(SetCellPressure)이다 - 서로 독립적이며 AI02 값이 tb_dtCP를
+             덮어쓰지 않는다(사용자 요청). -->
+        <!-- Cell 아이콘 위 "Cell P" 캡션 자리에 AI02 환산 압력값을 직접 표시(소수 첫째자리, 18px) -->
+        <TextBlock Text="{Binding CellPressure, StringFormat={}{0:0.0}}" Style="{StaticResource DtValueLabel}" FontSize="18"
+                   Canvas.Left="769" Canvas.Top="347" Width="51" Height="28" TextAlignment="Center" VerticalAlignment="Center"/>
+        <!-- 사용자 요청 : 가스 Auto 모드가 켜져 있을 때만 편집 가능하다. -->
+        <Button AutomationProperties.AutomationId="TbDtCP" Canvas.Left="849" Canvas.Top="349" Width="51" Height="28"
+                Content="{Binding CellPDisplayText}" Background="White" BorderBrush="#B7C2D9" BorderThickness="1" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
+                HorizontalContentAlignment="Right" Padding="5,0" IsEnabled="{Binding GasAutoMode}"
+                FocusVisualStyle="{x:Null}" Command="{Binding OpenCellPKeypadCommand}"/>
+
+        <!-- lb_dtTemp(PV) : 좌표(459,416) - 박스(테두리) 없이 라벨 형태로, 값 뒤에 ℃ 표시(사용자 요청).
+             10px 오른쪽 이동 후 사용자 요청으로 다시 10px 왼쪽 이동(원위치). -->
+        <TextBlock Text="{Binding PresentTemp, StringFormat={}{0:0}℃}" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
+                   Canvas.Left="459" Canvas.Top="416" Width="41" Height="28" TextAlignment="Right" VerticalAlignment="Center"/>
+        <!-- 사용자 요청 : TM2-22CB CH2에 추가로 연결한 온도 센서(모니터링 전용) 값을 배경 도면의 아이콘
+             위(좌표 약 540~645,468~555)에 CH1(lb_dtTemp)과 동일한 형식으로 표시한다. -->
+        <TextBlock Text="{Binding PresentTempCh2, StringFormat={}{0:0}℃}" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
+                   Canvas.Left="560" Canvas.Top="483" Width="65" Height="28" TextAlignment="Center" VerticalAlignment="Center"/>
+        <!-- tb_dtTemp(SV, 클릭시 key_pad) : 좌표(524,416) - 18px, 양의 정수(30~80)만 입력. 사용자 요청으로 5px 왼쪽 이동 -->
+        <Button AutomationProperties.AutomationId="TbDtTemp" Canvas.Left="524" Canvas.Top="413" Width="51" Height="28"
+                Content="{Binding TempDisplayText}" Background="White" BorderBrush="#B7C2D9" BorderThickness="1" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
+                HorizontalContentAlignment="Right" Padding="5,0"
+                FocusVisualStyle="{x:Null}" Command="{Binding OpenTempKeypadCommand}"/>
+
+        <!-- btn_dtTempRun : 온도 Run/Stop 토글. 사용자 보고 : "SV를 설정해도 동작 안 됨" - 펌프(BtnDtPumpRun,
+             tb_dtWP 옆)와 달리 온도는 메인 DT 화면에 Run/Stop 버튼이 없어 IO 모니터(비밀번호 잠금) 안에
+             있는 토글까지 들어가야만 Run을 켤 수 있었다(SV만 바꿔서는 컨트롤러가 STOP 상태면 온도가
+             올라가지 않는다). 펌프와 동일한 스타일/크기로 tb_dtTemp 오른쪽에 추가한다. -->
+        <!-- 사용자 요청 : 실행 중(IsTempRunning)일 때 밸브처럼 깜빡인다(TempRunButtonOpacity, 1초 간격). -->
+        <Button AutomationProperties.AutomationId="BtnDtTempRun" Style="{StaticResource IoOnOffButton}"
+                Canvas.Left="585" Canvas.Top="407" Width="64" Height="40" Margin="0" FontSize="16"
+                Content="{Binding IsTempRunning, Converter={StaticResource OnOffText}}"
+                Background="{Binding IsTempRunning, Converter={StaticResource OnOff}, ConverterParameter=#2FAE60}"
+                Opacity="{Binding TempRunButtonOpacity}"
+                Command="{Binding ToggleTempRunCommand}"/>
+
+        <!-- tb_dtWP(SV, 클릭시 key_pad) : 좌표(150,547) - 18px -->
+        <Button AutomationProperties.AutomationId="TbDtWP" Canvas.Left="150" Canvas.Top="545" Width="51" Height="28"
+                Content="{Binding PumpDisplayText}" Background="White" BorderBrush="#B7C2D9" BorderThickness="1" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
+                HorizontalContentAlignment="Right" Padding="5,0"
+                FocusVisualStyle="{x:Null}" Command="{Binding OpenPumpKeypadCommand}"/>
+
+        <!-- Dry/Wet 수동선택 : recipe.rcp 없이 userC_DT에서 펌프를 단독 조작할 때 회전방향(m_bMotDir, cw/ccw) 결정.
+             RcpView와 동일한 icon_Dry.png/icon_Wet.png 아이콘 사용(사용자 요청).
+             사용자 요청 : SV textbox(우측 끝 201) - 아이콘 - Run/Stop 버튼 사이 간격을 10px로 띄운다
+             (기존 4px -> 10px, Left 205 -> 211). -->
+        <Button AutomationProperties.AutomationId="BtnDtPumpWet" Style="{StaticResource ImgToggleButton}"
+                Canvas.Left="211" Canvas.Top="543" Width="30" Height="30"
+                Command="{Binding TogglePumpWetCommand}">
+            <Image Source="{Binding PumpDryWetIcon}" Stretch="Uniform"/>
+        </Button>
+
+        <!-- Dry/Wet 아이콘 옆 On/Off : 누르면 SetPump/PumpIsWet 값으로 펌프(mot_On/mot_Stop) 동작(사용자 요청).
+             사용자 요청으로 크기 확대(44x28 -> 64x40), Dry/Wet 아이콘(Top=543,H=30) 중심에 맞춰 세로 재정렬.
+             사용자 요청 : 아이콘(우측 끝 241)과의 간격도 10px로(기존 8px -> 10px, Left 243 -> 251). -->
+        <!-- 사용자 요청 : 실행 중(IsPumpRunning)일 때 밸브처럼 깜빡인다(PumpRunButtonOpacity, 1초 간격). -->
+        <Button AutomationProperties.AutomationId="BtnDtPumpRun" Style="{StaticResource IoOnOffButton}"
+                Canvas.Left="251" Canvas.Top="539" Width="64" Height="40" Margin="0" FontSize="16"
+                Content="{Binding IsPumpRunning, Converter={StaticResource OnOffText}}"
+                Background="{Binding IsPumpRunning, Converter={StaticResource OnOff}, ConverterParameter=#2FAE60}"
+                Opacity="{Binding PumpRunButtonOpacity}"
+                Command="{Binding TogglePumpRunCommand}"/>
+
+        <!-- 하드웨어 설정 팝업 : btn_dtSettings 클릭시 표시 (IP/Port/COM -> hwconfig.txt).
+             사용자 요청 : Cell Volume은 Recipe 화면(MBR Thickness/Diameter 옆)으로 옮기고 이 팝업에서는 제거.
+             사용자 요청 : ARIO-C-MT/TM2-22CB/DM420PR 통신 파라미터를 전부 표시(읽기 전용 항목은 hw.md에
+             고정된 하드웨어 스펙이라 편집 불가 - 텍스트로만 보여준다). -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="#88000000"
+              Visibility="{Binding SettingsVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="380" Height="460" Background="White" CornerRadius="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Grid Margin="16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="하드웨어 설정" FontSize="15" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,8"/>
+
+                    <StackPanel Grid.Row="1">
+                        <TextBlock Text="네트워크 I/O (Modbus TCP)" FontSize="12" FontWeight="Bold" Foreground="#555555" Margin="0,4,0,4"/>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="IP" Foreground="#2255AA" VerticalAlignment="Center"/>
+                            <Button Grid.Column="1" Height="28" Content="{Binding ArioIpDisplay}"
+                                    Background="White" BorderBrush="#999999" Command="{Binding OpenKeypadCommand}" CommandParameter="ArioIp"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Port" Foreground="#2255AA" VerticalAlignment="Center"/>
+                            <Button Grid.Column="1" Height="28" Content="{Binding ArioPortDisplay}"
+                                    Background="White" BorderBrush="#999999" Command="{Binding OpenKeypadCommand}" CommandParameter="ArioPort"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Protocol" Foreground="#777777" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding ArioProtocolDisplay}" Foreground="#333333" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Unit ID" Foreground="#777777" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding ArioUnitIdDisplay}" Foreground="#333333" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <TextBlock Text="RS-485 (온도컨트롤러 / 펌프 드라이버 공유버스)" FontSize="12" FontWeight="Bold" Foreground="#555555" Margin="0,4,0,4"/>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="COM 포트" Foreground="#2255AA" VerticalAlignment="Center"/>
+                            <Button Grid.Column="1" Height="28" Content="{Binding Rs485ComPortDisplay}"
+                                    ToolTip="탭하면 감지된 COM 포트 목록에서 선택합니다"
+                                    Background="White" BorderBrush="#999999" Command="{Binding OpenComPortPickerCommand}"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="물리 설정" Foreground="#777777" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Rs485PhysicalDisplay}" Foreground="#333333" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Protocol" Foreground="#777777" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Rs485ProtocolDisplay}" Foreground="#333333" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="온도컨트롤러 국번" Foreground="#777777" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Tm22cbUnitAddressDisplay}" Foreground="#333333" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="펌프 드라이버 국번" Foreground="#777777" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Dm420prSlaveAddrDisplay}" Foreground="#333333" VerticalAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
+
+                    <Grid Grid.Row="2" Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Close" Height="34" Margin="0,0,4,0"
+                                Background="#DDDDDD" Foreground="#333333" BorderThickness="0"
+                                Command="{Binding CloseSettingsCommand}"/>
+                        <Button Grid.Column="1" Content="Save" Height="34" Margin="4,0,0,0"
+                                Background="#2255CC" Foreground="White" BorderThickness="0"
+                                Command="{Binding SaveSettingsCommand}"/>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- COM 포트 선택 팝업 : 하드웨어 설정 팝업의 "RS-485 COM" 버튼 클릭시 표시. 사용자 요청으로
+             탭 순환 대신 감지된 COM 포트 목록에서 직접 골라 선택한다. -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="#88000000"
+              Visibility="{Binding ComPortPickerVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="280" MaxHeight="420" Background="White" CornerRadius="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <DockPanel Margin="16">
+                    <TextBlock DockPanel.Dock="Top" Text="COM 포트 선택" FontSize="15" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,12"/>
+                    <Button DockPanel.Dock="Bottom" Content="취소" Height="34" Margin="0,12,0,0"
+                            Background="#DDDDDD" Foreground="#333333" BorderThickness="0"
+                            Command="{Binding CloseComPortPickerCommand}"/>
+                    <TextBlock Text="감지된 COM 포트가 없습니다." Foreground="#999999"
+                               Visibility="{Binding ComPortOptionsEmpty, Converter={StaticResource BoolToVis}}"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding ComPortOptions}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Content="{Binding}" Height="36" Margin="0,0,0,6"
+                                            Background="White" BorderBrush="#999999" Foreground="#2255AA" FontSize="14"
+                                            Command="{Binding DataContext.SelectComPortCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                            CommandParameter="{Binding}"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- I/O 모니터 팝업 : btn_dtIoMonitor 클릭시 표시. ARIO의 AI(m_AI01/02)/DI(m_DI01~04)/DO(m_DO01~08)
+             전체와 펌프(DM420PR)·온도컨트롤러(TM2-22CB)의 현재값/설정값/On-Off를 한 화면에서 보고 조작한다. -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="#88000000"
+              Visibility="{Binding IoMonitorVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="820" Height="540" Background="White" CornerRadius="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <DockPanel Margin="20">
+                    <TextBlock DockPanel.Dock="Top" Text="I/O 모니터" FontSize="16" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,14"/>
+
+                    <Button DockPanel.Dock="Bottom" Content="닫기" Height="34" Margin="0,14,0,0"
+                            Background="#2255CC" Foreground="White" BorderThickness="0"
+                            Command="{Binding CloseIoMonitorCommand}"/>
+
+                    <StackPanel>
+                        <!-- AI : 아날로그 입력 2채널 -->
+                        <TextBlock Text="Analog Input (ARIO AI02C2, 4~20mA) — raw는 환산 전 원시 레지스터 값(raw÷1000=mA)" Style="{StaticResource IoSectionTitle}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                            <Border Style="{StaticResource DtValueBox}" Width="220" Height="46" Margin="0,0,12,0">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="AI01 · Tank P" Style="{StaticResource IoChannelLabel}"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <TextBlock Text="{Binding TankPressure, StringFormat={}{0:0.0} bar}" FontSize="15" FontWeight="Bold" Foreground="#2255AA"/>
+                                        <TextBlock Text="{Binding TankPressureRawDisplay}" FontSize="11" Foreground="#999999" VerticalAlignment="Bottom" Margin="4,0,0,1"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource DtValueBox}" Width="220" Height="46">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="AI02 · Cell P" Style="{StaticResource IoChannelLabel}"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <TextBlock Text="{Binding CellPressure, StringFormat={}{0:0.0} bar}" FontSize="15" FontWeight="Bold" Foreground="#2255AA"/>
+                                        <TextBlock Text="{Binding CellPressureRawDisplay}" FontSize="11" Foreground="#999999" VerticalAlignment="Bottom" Margin="4,0,0,1"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- DI : 디지털 입력 4채널 (P4는 예비/미사용, hw.md) -->
+                        <TextBlock Text="Digital Input (ARIO DI04N)" Style="{StaticResource IoSectionTitle}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                            <Border Style="{StaticResource DtValueBox}" Width="90" Height="46" Margin="0,0,10,0">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="DI01 · Emg" Style="{StaticResource IoChannelLabel}"/>
+                                    <TextBlock Text="{Binding Emg, Converter={StaticResource OnOffText}}" FontSize="14" FontWeight="Bold"
+                                               Foreground="{Binding Emg, Converter={StaticResource OnOff}, ConverterParameter=#E53935}" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource DtValueBox}" Width="90" Height="46" Margin="0,0,10,0">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="DI02 · Door" Style="{StaticResource IoChannelLabel}"/>
+                                    <TextBlock Text="{Binding Door, Converter={StaticResource OnOffText}}" FontSize="14" FontWeight="Bold"
+                                               Foreground="{Binding Door, Converter={StaticResource OnOff}, ConverterParameter=#E53935}" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource DtValueBox}" Width="90" Height="46" Margin="0,0,10,0">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="DI03 · Water" Style="{StaticResource IoChannelLabel}"/>
+                                    <TextBlock Text="{Binding WaterOk, Converter={StaticResource OnOffText}}" FontSize="14" FontWeight="Bold"
+                                               Foreground="{Binding WaterOk, Converter={StaticResource OnOff}, ConverterParameter=#43A047}" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource DtValueBox}" Width="90" Height="46" Opacity="0.5">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="DI04 · 예비" Style="{StaticResource IoChannelLabel}"/>
+                                    <TextBlock Text="-" FontSize="14" FontWeight="Bold" Foreground="#999999" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- DO : 디지털 출력 8채널, 각 채널을 개별 On/Off (기존 P&ID 밸브/LED/Fan 버튼과 같은 속성을 공유) -->
+                        <TextBlock Text="Digital Output (ARIO DO08N)" Style="{StaticResource IoSectionTitle}"/>
+                        <UniformGrid Columns="8" Margin="0,0,0,16">
+                            <StackPanel HorizontalAlignment="Center">
+                                <!-- 사용자 요청 : N2/H2에서 뒤의 숫자를 화학식처럼 아래첨자로 표시. -->
+                                <TextBlock Style="{StaticResource IoChannelLabel}"><Run Text="DO01 · N"/><Run Text="2" FontSize="8" BaselineAlignment="Subscript"/></TextBlock>
+                                <Button Style="{StaticResource IoOnOffButton}" Content="{Binding N2On, Converter={StaticResource OnOffText}}"
+                                        Background="{Binding N2On, Converter={StaticResource OnOff}, ConverterParameter=#3355CC}" Command="{Binding ToggleN2Command}"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Style="{StaticResource IoChannelLabel}"><Run Text="DO02 · H"/><Run Text="2" FontSize="8" BaselineAlignment="Subscript"/></TextBlock>
+                                <Button Style="{StaticResource IoOnOffButton}" Content="{Binding H2On, Converter={StaticResource OnOffText}}"
+                                        Background="{Binding H2On, Converter={StaticResource OnOff}, ConverterParameter=#3355CC}" Command="{Binding ToggleH2Command}"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="DO03 · Cell" Style="{StaticResource IoChannelLabel}"/>
+                                <Button Style="{StaticResource IoOnOffButton}" Content="{Binding CellOn, Converter={StaticResource OnOffText}}"
+                                        Background="{Binding CellOn, Converter={StaticResource OnOff}, ConverterParameter=#3355CC}" Command="{Binding ToggleCellCommand}"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="DO04 · Vent" Style="{StaticResource IoChannelLabel}"/>
+                                <Button Style="{StaticResource IoOnOffButton}" Content="{Binding VentOn, Converter={StaticResource OnOffText}}"
+                                        Background="{Binding VentOn, Converter={StaticResource OnOff}, ConverterParameter=#3355CC}" Command="{Binding ToggleVentCommand}"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="DO05 · Fan" Style="{StaticResource IoChannelLabel}"/>
+                                <Button Style="{StaticResource IoOnOffButton}" Content="{Binding FanOn, Converter={StaticResource OnOffText}}"
+                                        Background="{Binding FanOn, Converter={StaticResource OnOff}, ConverterParameter=#3355CC}" Command="{Binding ToggleFanCommand}"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="DO06 · LED R" Style="{StaticResource IoChannelLabel}"/>
+                                <Button Style="{StaticResource IoOnOffButton}" Content="{Binding LedRd, Converter={StaticResource OnOffText}}"
+                                        Background="{Binding LedRd, Converter={StaticResource OnOff}, ConverterParameter=#E53935}" Command="{Binding ToggleRdCommand}"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="DO07 · LED G" Style="{StaticResource IoChannelLabel}"/>
+                                <Button Style="{StaticResource IoOnOffButton}" Content="{Binding LedGn, Converter={StaticResource OnOffText}}"
+                                        Background="{Binding LedGn, Converter={StaticResource OnOff}, ConverterParameter=#43A047}" Command="{Binding ToggleGnCommand}"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="DO08 · LED B" Style="{StaticResource IoChannelLabel}"/>
+                                <Button Style="{StaticResource IoOnOffButton}" Content="{Binding LedBlue, Converter={StaticResource OnOffText}}"
+                                        Background="{Binding LedBlue, Converter={StaticResource OnOff}, ConverterParameter=#1E88E5}" Command="{Binding ToggleBlueCommand}"/>
+                            </StackPanel>
+                        </UniformGrid>
+
+                        <!-- RS-485 : 온도컨트롤러(TM2-22CB) + 펌프(DM420PR) -->
+                        <TextBlock Text="RS-485" Style="{StaticResource IoSectionTitle}"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Border BorderBrush="#DDDDDD" BorderThickness="1" Padding="14,10" Margin="0,0,12,0">
+                                <StackPanel>
+                                    <TextBlock Text="온도컨트롤러" FontSize="12" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,8"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="PV(현재)" Style="{StaticResource IoChannelLabel}"/>
+                                            <TextBlock Text="{Binding PresentTemp, StringFormat={}{0:0.0}℃}" FontSize="16" FontWeight="Bold" Foreground="#2255AA" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                        <!-- 사용자 보고 : CH2(W-Tank) 값이 초기 기동 시 바로 안 읽힘 - 진단용으로 값과
+                                             마지막 통신 결과(성공/실패 사유)를 함께 보여준다. -->
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="PV(CH2)" Style="{StaticResource IoChannelLabel}"/>
+                                            <TextBlock Text="{Binding PresentTempCh2, StringFormat={}{0:0.0}℃}" FontSize="16" FontWeight="Bold" Foreground="#2255AA" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Ch2CommStatusText}" FontSize="10" Foreground="#999999" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="SV(설정)" Style="{StaticResource IoChannelLabel}"/>
+                                            <Button Width="60" Height="28" Content="{Binding DeviceSvDisplayText}"
+                                                    Background="White" BorderBrush="#B7C2D9" BorderThickness="1" FontSize="12" FontWeight="Bold" Foreground="#2255AA"
+                                                    FocusVisualStyle="{x:Null}" Command="{Binding OpenTempKeypadCommand}"/>
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <TextBlock Text="Run/Stop" Style="{StaticResource IoChannelLabel}"/>
+                                            <Button Style="{StaticResource IoOnOffButton}" Content="{Binding IsTempRunning, Converter={StaticResource OnOffText}}"
+                                                    Background="{Binding IsTempRunning, Converter={StaticResource OnOff}, ConverterParameter=#2FAE60}" Command="{Binding ToggleTempRunCommand}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border BorderBrush="#DDDDDD" BorderThickness="1" Padding="14,10">
+                                <StackPanel>
+                                    <TextBlock Text="펌프 드라이버" FontSize="12" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,8"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="SV(설정)" Style="{StaticResource IoChannelLabel}"/>
+                                            <Button Width="70" Height="28" Content="{Binding SetPump, StringFormat={}{0:0.0} ml/M}"
+                                                    Background="White" BorderBrush="#B7C2D9" BorderThickness="1" FontSize="12" FontWeight="Bold" Foreground="#2255AA"
+                                                    FocusVisualStyle="{x:Null}" Command="{Binding OpenPumpKeypadCommand}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="Dry/Wet" Style="{StaticResource IoChannelLabel}"/>
+                                            <Button Style="{StaticResource IoOnOffButton}" Content="{Binding PumpIsWet, Converter={StaticResource WetDryText}}"
+                                                    Background="{Binding PumpIsWet, Converter={StaticResource OnOff}, ConverterParameter=#3355CC}" Command="{Binding TogglePumpWetCommand}"/>
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <TextBlock Text="Run/Stop" Style="{StaticResource IoChannelLabel}"/>
+                                            <Button Style="{StaticResource IoOnOffButton}" Content="{Binding IsPumpRunning, Converter={StaticResource OnOffText}}"
+                                                    Background="{Binding IsPumpRunning, Converter={StaticResource OnOff}, ConverterParameter=#2FAE60}" Command="{Binding TogglePumpRunCommand}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- 통신 파라미터 팝업 : btn_dtTm22cbParams 클릭시 표시. I/O 모니터와 같은 방식(큰 화면)으로
+             ARIO-C-MT/DM420PR/TM2-22CB CH1의 통신 파라미터를 모두 보여준다(사용자 요청). ARIO/DM420PR은
+             통신 매뉴얼이 없어 이미 알고 있는 설정값/실시간 값만, TM2-22CB는 실제 장치에서 읽어온 전체
+             파라미터를 보여준다. 로딩 시 자동으로 읽어서 팝업으로 보여주던 진단값을 여기로 옮겼다 -
+             열 때만 장치에서 읽어온다(AppState.OnOpenTm22cbParams). -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="#88000000"
+              Visibility="{Binding Tm22cbParamsVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="820" Height="540" Background="White" CornerRadius="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <DockPanel Margin="20">
+                    <TextBlock DockPanel.Dock="Top" Text="통신 파라미터 (네트워크 / 펌프 드라이버 / 온도컨트롤러)" FontSize="16" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,14"/>
+                    <Button DockPanel.Dock="Bottom" Content="닫기" Height="34" Margin="0,14,0,0"
+                            Background="#2255CC" Foreground="White" BorderThickness="0"
+                            Command="{Binding CloseTm22cbParamsCommand}"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <TextBlock Text="{Binding Tm22cbParamsReportDisplay}" FontFamily="Consolas" FontSize="13"
+                                   Foreground="#333333" TextWrapping="Wrap"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- btn_dtSave 완료 팝업 : 정상 완료/조기 중지 모두 여기로 표시. "열기"는 방금 저장한 CSV를
+             기본 프로그램(엑셀 등)으로 바로 연다. -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="#88000000"
+              Visibility="{Binding DtSaveCompletePopupVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="360" Height="180" Background="White" CornerRadius="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Grid Margin="20">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="DT 저장 완료" FontSize="16" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,10"/>
+                    <TextBlock Grid.Row="1" Text="{Binding DtSaveCompletedFileName}" FontSize="13" Foreground="#555555" TextWrapping="Wrap"/>
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="열기" Width="90" Height="34" Margin="0,0,10,0"
+                                Background="#2255CC" Foreground="White" BorderThickness="0"
+                                Command="{Binding OpenDtSaveFileCommand}"/>
+                        <Button Content="닫기" Width="90" Height="34"
+                                Background="#DDDDDD" Foreground="#333333" BorderThickness="0"
+                                Command="{Binding CloseDtSaveCompletePopupCommand}"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- key_pad : tb_dtTemp/tb_dtWP(그리고 설정 팝업의 IP/Port/CellVolume) 클릭시 표시.
+             ui2.pdf: 클릭한 텍스트박스 오른쪽에 표시하되 화면을 벗어나면 위/아래/왼쪽으로 위치를 바꾼다
+             (AppState.KeypadLeft/Top에 각 호출부에서 계산해 넣어둠). img/key_pad.png 사용, 194x263.
+             그리드 좌표는 새 key_pad.png를 픽셀 스캔(경계 그레이 갭 중앙)해서 얻음:
+             컬럼 0/67/127/194(1,3열 67, 가운데 2열 60), 행 0/57/107/157/207/263(1행만 57, 나머지 4행은 50). -->
+
+        <!-- 키패드 바깥 클릭시 닫기용 투명 오버레이. 키패드 Canvas보다 먼저(=아래) 두어야
+             키패드 자체 버튼 클릭은 막지 않고, 그 외 화면 클릭만 잡아 닫는다(입력값 저장 없이 취소). -->
+        <Button Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="Transparent" BorderThickness="0"
+                Focusable="False" FocusVisualStyle="{x:Null}"
+                Visibility="{Binding KeypadVisible, Converter={StaticResource BoolToVis}}"
+                Command="{Binding CloseKeypadCommand}"/>
+
+        <Canvas Canvas.Left="{Binding KeypadLeft}" Canvas.Top="{Binding KeypadTop}"
+                Visibility="{Binding KeypadVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="194" Height="24" Background="White" BorderBrush="#999999" BorderThickness="1" Canvas.Top="-28">
+                <TextBlock Text="{Binding KeypadInput}" FontSize="16" FontWeight="Bold" Foreground="#333333"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            </Border>
+
+            <!-- key_pad.png의 DPI 메타데이터가 96이 아니라서(약 72dpi) Stretch="None"이면 WPF가
+                 194x263이 아닌 자연크기(약 259x351)로 그려 아래 히트영역 버튼과 어긋난다.
+                 Stretch="Fill"로 지정한 Width/Height(194x263, 원본 픽셀과 동일 비율)에 정확히 맞춰 그리게 한다. -->
+            <Image Source="/img/key_pad.png" Width="194" Height="263" Stretch="Fill"/>
+
+            <!-- Row1 : C(0~67) / Enter(67~194), 높이 0~57 -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0" Canvas.Top="0" Width="67" Height="57"
+                    Command="{Binding KeypadClearCommand}"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67" Canvas.Top="0" Width="127" Height="57"
+                    Command="{Binding KeypadEnterCommand}"/>
+
+            <!-- Row2 : 1 2 3 (57~107) -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0"   Canvas.Top="57" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="1"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67"  Canvas.Top="57" Width="60" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="2"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="127" Canvas.Top="57" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="3"/>
+
+            <!-- Row3 : 4 5 6 (107~157) -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0"   Canvas.Top="107" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="4"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67"  Canvas.Top="107" Width="60" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="5"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="127" Canvas.Top="107" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="6"/>
+
+            <!-- Row4 : 7 8 9 (157~207) -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0"   Canvas.Top="157" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="7"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67"  Canvas.Top="157" Width="60" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="8"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="127" Canvas.Top="157" Width="67" Height="50" Command="{Binding KeypadDigitCommand}" CommandParameter="9"/>
+
+            <!-- Row5 : 0 . backspace (207~263) -->
+            <Button Style="{StaticResource PadHit}" Canvas.Left="0"   Canvas.Top="207" Width="67" Height="56" Command="{Binding KeypadDigitCommand}" CommandParameter="0"/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="67"  Canvas.Top="207" Width="60" Height="56" Command="{Binding KeypadDigitCommand}" CommandParameter="."/>
+            <Button Style="{StaticResource PadHit}" Canvas.Left="127" Canvas.Top="207" Width="67" Height="56" Command="{Binding KeypadBackspaceCommand}"/>
+        </Canvas>
+    </Canvas>
+</UserControl>

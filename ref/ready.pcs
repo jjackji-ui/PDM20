@@ -1,0 +1,25 @@
+; 질소 purging 3회 실행
+VN 1 ; 질소 벨브 열기
+SPT 5 ; 탱크 압력 5바 설정 (설정 압력 5bar 이상이면 다음 라인 수행)
+VN 0 ; 질소 벨브 닫기
+VC 1 ; 셀 벨브 열기 (셀로 가스 이동하여 m_dTankP=m_dCellP 되면 다음 라인 수행)
+VV 1 ; Vent 벨브 열기 (m_dCellP 이 0.1 barg 이하면 다음 수행)
+VC 0 ; 셀 벨브 닫기
+VV 0 ; Vent 벨브 닫기
+
+VN 1 ; 질소 벨브 열기
+SPT 5 ; 탱크 압력 5바 설정 (설정 압력 5bar 이상이면 다음 라인 수행)
+VN 0 ; 질소 벨브 닫기
+VC 1 ; 셀 벨브 열기 (셀로 가스 이동하여 m_dTankP=m_dCellP 되면 다음 라인 수행)
+VV 1 ; Vent 벨브 열기 (m_dCellP 이 0.1 barg 이하면 다음 수행)
+VC 0 ; 셀 벨브 닫기
+VV 0 ; Vent 벨브 닫기
+
+VN 1 ; 질소 벨브 열기
+SPT 5 ; 탱크 압력 5바 설정 (설정 압력 5bar 이상이면 다음 라인 수행)
+VN 0 ; 질소 벨브 닫기
+VC 1 ; 셀 벨브 열기 (셀로 가스 이동하여 m_dTankP=m_dCellP 되면 다음 라인 수행)
+VV 1 ; Vent 벨브 열기 (m_dCellP 이 0.1 barg 이하면 다음 수행)
+VC 0 ; 셀 벨브 닫기
+VV 0 ; Vent 벨브 닫기
+; Recipe 시작

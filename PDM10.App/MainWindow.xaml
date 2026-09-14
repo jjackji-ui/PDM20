@@ -1,0 +1,106 @@
+<Window x:Class="PDM10.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:PDM10.App"
+        xmlns:views="clr-namespace:PDM10.App.Views"
+        xmlns:common="clr-namespace:PDM10.App.Common"
+        mc:Ignorable="d"
+        Title="PERMEUS PDM10" Height="600" Width="1024"
+        ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
+        WindowStyle="None">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <common:MainButtonModeToImageConverter x:Key="ModeToImg"/>
+
+        <!-- 오버/눌림 시 배경 하이라이트 없음(터치 HMI) - 클릭 피드백은 Common/RippleEffect가 클릭 지점에 리플로 보여준다 -->
+        <Style x:Key="IconButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+    </Window.Resources>
+
+    <Canvas Width="1024" Height="600" Background="#F2F2F2">
+
+        <!-- 작업 화면 영역 (927x600) : ui2.pdf mainWin 왼쪽 콘텐츠 영역(cht_Main+pn_Rcp+pn_subRcp), bg_Main/bg_Rcp/bg_DT 이미지 폭(927x600)과 일치 -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" ClipToBounds="True">
+
+            <!-- 기본 홈 화면 : cht_Main(689x389) + pn_Rcp(178x389) + pn_subRcp(877x162) -->
+            <views:MainHomeView Visibility="{Binding IsMainVisible, Converter={StaticResource BoolToVis}}"/>
+
+            <!-- userC_Rcp / userC_Hst / userC_DT : 미리 생성 후 Visibility 전환 (ui2.pdf: 각 927x600, 0,0 배치) -->
+            <views:RcpView Visibility="{Binding IsRcpVisible, Converter={StaticResource BoolToVis}}"/>
+            <views:HstView Visibility="{Binding IsHstVisible, Converter={StaticResource BoolToVis}}"/>
+            <views:DtView Visibility="{Binding IsDtVisible, Converter={StaticResource BoolToVis}}"/>
+        </Grid>
+
+        <!-- pn_Menu (97x600) : ui2.pdf mainWin 오른쪽 영역, 좌표(926,0). 배경색은 ui2.pdf p.2 목업 기준 흰색(#FFFFFF).
+             왼쪽 경계선(사용자 요청으로 제거) 없이 배경만 채운다. -->
+        <Border Canvas.Left="927" Canvas.Top="0" Width="97" Height="600" Background="#FFFFFF"/>
+
+        <!-- btn_Main / btn_Start / btn_Stop 토글 (ui.md 좌표 그대로 유지, ui2.pdf에서 재정의되지 않음) -->
+        <Button x:Name="BtnMainToggle" AutomationProperties.AutomationId="BtnMainToggle"
+                Canvas.Left="930" Canvas.Top="22" Width="76" Height="76"
+                Style="{StaticResource IconButtonStyle}"
+                Command="{Binding MainToggleCommand}">
+            <Image Source="{Binding MainButtonMode, Converter={StaticResource ModeToImg}}" Width="76" Height="76"/>
+        </Button>
+
+        <!-- btn_Rcp -->
+        <Button x:Name="BtnRcp" AutomationProperties.AutomationId="BtnRcp"
+                Canvas.Left="930" Canvas.Top="115" Width="76" Height="76"
+                Style="{StaticResource IconButtonStyle}"
+                Command="{Binding NavigateCommand}" CommandParameter="Rcp">
+            <Image Source="{Binding RcpButtonImage}" Width="76" Height="76"/>
+        </Button>
+
+        <!-- btn_Hst -->
+        <Button x:Name="BtnHst" AutomationProperties.AutomationId="BtnHst"
+                Canvas.Left="930" Canvas.Top="208" Width="76" Height="76"
+                Style="{StaticResource IconButtonStyle}"
+                Command="{Binding NavigateCommand}" CommandParameter="Hst">
+            <Image Source="{Binding HstButtonImage}" Width="76" Height="76"/>
+        </Button>
+
+        <!-- btn_DT -->
+        <Button x:Name="BtnDt" AutomationProperties.AutomationId="BtnDt"
+                Canvas.Left="930" Canvas.Top="410" Width="76" Height="76"
+                Style="{StaticResource IconButtonStyle}"
+                Command="{Binding NavigateCommand}" CommandParameter="Dt">
+            <Image Source="{Binding DtButtonImage}" Width="76" Height="76"/>
+        </Button>
+
+        <!-- btn_Pow -->
+        <Button x:Name="BtnPow" AutomationProperties.AutomationId="BtnPow"
+                Canvas.Left="930" Canvas.Top="503" Width="76" Height="76"
+                Style="{StaticResource IconButtonStyle}"
+                Command="{Binding PowCommand}">
+            <Image Source="/img/btn_Pow.png" Width="76" Height="76"/>
+        </Button>
+
+        <!-- btn_Pow 종료 확인 팝업 : ui.md 참고 -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="1024" Height="600"
+              Background="#AA000000"
+              Visibility="{Binding IsShutdownPopupVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="380" Height="170" Background="White" CornerRadius="6"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Margin="24" VerticalAlignment="Center">
+                    <TextBlock Text="Do you want to shut down the system?"
+                               TextWrapping="Wrap" TextAlignment="Center" FontSize="16" Margin="0,0,0,24"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <Button AutomationProperties.AutomationId="BtnShutdownConfirm"
+                                Content="SHUTDOWN" Width="130" Height="40" Margin="0,0,16,0"
+                                Command="{Binding ShutdownConfirmCommand}"/>
+                        <Button AutomationProperties.AutomationId="BtnShutdownCancel"
+                                Content="CANCEL" Width="130" Height="40"
+                                Command="{Binding ShutdownCancelCommand}"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Canvas>
+</Window>

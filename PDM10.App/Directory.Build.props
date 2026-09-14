@@ -1,0 +1,10 @@
+<Project>
+
+  <!-- bin/obj를 OneDrive 동기화 경로 밖(로컬 사용자 폴더)에 생성 - OneDrive가 빌드 중 파일을 잠그거나
+       다른 PC의 캐시를 동기화해오면서 디버그 실행이 깨지는 문제를 방지 -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(LocalAppData)\PDM10Build\$(MSBuildProjectName)\obj\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(LocalAppData)\PDM10Build\$(MSBuildProjectName)\bin\</BaseOutputPath>
+  </PropertyGroup>
+
+</Project>

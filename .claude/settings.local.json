@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(tasklist)",
+      "Bash(awk '{print $2}')",
+      "Bash(xargs -r -I{} taskkill //F //PID {})",
+      "Bash(dotnet build *)",
+      "Bash(\"./PDM10.App/bin/Debug/net10.0-windows/PDM10.App.exe\")",
+      "Bash(disown)",
+      "PowerShell(dotnet build \"PDM10.App\\\\PDM10.App.csproj\" -v minimal 2>&1)",
+      "Bash(magick -version)"
+    ]
+  }
+}
