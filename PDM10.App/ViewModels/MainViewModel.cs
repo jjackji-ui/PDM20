@@ -164,6 +164,12 @@ public class MainViewModel : ViewModelBase
             return;
         }
 
+        if (AppState.Instance.IsPidTuningInProgress)
+        {
+            Views.CustomMessageBox.Show("PID 구간 튜닝이 진행 중입니다. 완료 후 다시 시도하세요.", "btn_start", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         bool simulate = false;
         if (!HardwareService.IsConnected)
         {
