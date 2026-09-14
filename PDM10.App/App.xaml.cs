@@ -53,6 +53,15 @@ public partial class App : Application
         HwConfig.ArioPort = hwConfig.ArioPort;
         HwConfig.Rs485ComPort = hwConfig.Rs485ComPort;
 
+        // 사용자 요청 : 구간별 PID 자동전환 - HardwareCommunicationService.SetTemp가 참고하는
+        // PidZoneSchedule을 hw.SetTemp(30)이 처음 호출되기(아래 95행 부근) 전에 채워야 한다.
+        var pidZones = PidZonesFile.Load(FilePaths.PidZonesPath); // 없으면 내부에서 기본값으로 생성
+        PidZoneSchedule.BoundaryB1 = pidZones.BoundaryB1;
+        PidZoneSchedule.BoundaryB2 = pidZones.BoundaryB2;
+        CopyPidZone(pidZones.Zone1, PidZoneSchedule.Zones[0]);
+        CopyPidZone(pidZones.Zone2, PidZoneSchedule.Zones[1]);
+        CopyPidZone(pidZones.Zone3, PidZoneSchedule.Zones[2]);
+
         // 사용자 요청 : userC_DT의 펌프/온도/Tank·Cell Pressure 설정값(SV)도 마지막 종료 시점 값으로
         // 복원한다 - info.pcs에 저장된다(hwconfig.txt는 연결 정보 전용으로 분리).
         AppState.Instance.SetTemp = info.SetTemp;
@@ -255,6 +264,14 @@ public partial class App : Application
         if (File.Exists(destPath)) return;
         var templatePath = Path.Combine(AppContext.BaseDirectory, "Templates", templateFileName);
         if (File.Exists(templatePath)) File.Copy(templatePath, destPath);
+    }
+
+    private static void CopyPidZone(PidZoneEntryData src, PidZoneEntry dst)
+    {
+        dst.IsTuned = src.IsTuned;
+        dst.ProportionalBandRaw = src.ProportionalBandRaw;
+        dst.IntegralTimeSec = src.IntegralTimeSec;
+        dst.DerivationTimeSec = src.DerivationTimeSec;
     }
 
     private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

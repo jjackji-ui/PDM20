@@ -941,6 +941,23 @@ public class AppState : ViewModelBase
         Rs485ComPort = HwConfig.Rs485ComPort,
     };
 
+    private static PidZonesData BuildPidZonesSnapshot() => new()
+    {
+        BoundaryB1 = PidZoneSchedule.BoundaryB1,
+        BoundaryB2 = PidZoneSchedule.BoundaryB2,
+        Zone1 = ToPidZoneEntryData(PidZoneSchedule.Zones[0]),
+        Zone2 = ToPidZoneEntryData(PidZoneSchedule.Zones[1]),
+        Zone3 = ToPidZoneEntryData(PidZoneSchedule.Zones[2]),
+    };
+
+    private static PidZoneEntryData ToPidZoneEntryData(PidZoneEntry z) => new()
+    {
+        IsTuned = z.IsTuned,
+        ProportionalBandRaw = z.ProportionalBandRaw,
+        IntegralTimeSec = z.IntegralTimeSec,
+        DerivationTimeSec = z.DerivationTimeSec,
+    };
+
     // 사용자 요청 : 설정 팝업의 Save/Close 버튼 구분을 위해, 팝업을 열 때 편집 가능한 값(ARIO IP/Port/COM)을
     // 스냅샷해 두고 Close에서는 이 값으로 되돌린다. Cell Volume은 Recipe 화면으로 이동했고, Temp/Pump/
     // Tank·Cell Pressure SV는 이 팝업이 아니라 DT 화면의 다른 키패드로 편집하므로 대상에서 제외한다.
@@ -1031,6 +1048,7 @@ public class AppState : ViewModelBase
     public static void SaveSettingsOnShutdown()
     {
         HwConfigFile.Save(BuildHwConfigSnapshot(), FilePaths.HwConfigPath);
+        PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
 
         var info = InfoFile.Load(FilePaths.InfoPcsPath);
         info.SetTemp = Instance.SetTemp;
