@@ -982,6 +982,13 @@ public class AppState : ViewModelBase
     // 서로 다른 값을 번갈아 쓰는 혼선(겹치는 쓰기)이 날 수 있다. 세대(generation) 번호로 가장 최근 요청만
     // 살아있게 하여, 새 값이 들어오면 오래된 루프는 즉시 멈춘다.
     private static int _tempCommitGeneration;
+    // 사용자 보고(전체 브랜치 리뷰 반영) : hw.SetTemp 호출이 백그라운드 Task.Run 안으로 옮겨가면서, 두
+    // 요청(예: 연속으로 다른 온도 두 번 입력)이 스레드풀에서 실행되는 순서가 세대 증가 순서와 더 이상
+    // 같다고 보장할 수 없게 됐다 - 나중 요청(더 큰 세대)의 스레드가 먼저 hw.SetTemp를 부르고, 그 사이
+    // 이전 요청(더 작은 세대) 스레드가 뒤늦게 실행되면 오래된 값이 장치에 마지막으로 남을 수 있다. 실제
+    // 쓰기(hw.SetTemp)를 세마포로 직렬화하고, 세마포를 잡은 "직후"(대기 중이 아니라) 다시 한번 세대를
+    // 확인해 이미 낡은 요청이면 아예 쓰지 않는다.
+    private static readonly SemaphoreSlim _tempCommitLock = new(1, 1);
     private static void CommitTempSvAsync(int targetTemp)
     {
         int myGeneration = Interlocked.Increment(ref _tempCommitGeneration);
@@ -991,7 +998,13 @@ public class AppState : ViewModelBase
         _ = Task.Run(async () =>
         {
             var hw = HardwareCommunicationService.Instance;
-            hw.SetTemp(targetTemp); // 목표 세팅 + 1회 시도. 이후 반영은 Poll()이 백그라운드에서 조정.
+            await _tempCommitLock.WaitAsync();
+            try
+            {
+                if (myGeneration != _tempCommitGeneration) return; // 그 사이 더 최신 요청이 들어옴 - 폐기.
+                hw.SetTemp(targetTemp); // 목표 세팅 + 1회 시도. 이후 반영은 Poll()이 백그라운드에서 조정.
+            }
+            finally { _tempCommitLock.Release(); }
             while (myGeneration == _tempCommitGeneration && !hw.IsSvApplied(targetTemp))
                 await Task.Delay(300);
         });
@@ -1343,26 +1356,36 @@ public class AppState : ViewModelBase
     // 없음) 그 두 번 다 RS-485 순간 오류로 유실되면 화면(IsTempRunning)은 ON인데 실제로는 STOP 상태로
     // 남을 수 있었다. SV 커밋과 같은 방식(세대 번호 + 반영될 때까지 재시도)으로 통일한다.
     private static int _tempRunCommitGeneration;
+    // 사용자 보고(전체 브랜치 리뷰 반영) : CommitTempSvAsync와 같은 이유로, 실제 쓰기(hw.SetTemp/TempRun/
+    // TempStop)를 세마포로 직렬화하고 세마포를 잡은 직후 세대를 다시 확인한다 - 빠르게 두 번 토글해도
+    // 나중 요청이 먼저 실행되어 오래된 요청이 그 뒤에 장치에 반영되는 일이 없게 한다.
+    private static readonly SemaphoreSlim _tempRunCommitLock = new(1, 1);
     private void OnToggleTempRun()
     {
         if (!IsTempRunning && Emg) return;
         IsTempRunning = !IsTempRunning;
         bool run = IsTempRunning;
         int myGeneration = Interlocked.Increment(ref _tempRunCommitGeneration);
+        int targetVal = run ? TM2_22CB.VAL_RUN : TM2_22CB.VAL_STOP;
         // 사용자 요청(리뷰 반영) : hw.SetTemp/TempRun/TempStop 자체가 블로킹 RS-485 쓰기라 UI 스레드(토글
         // 버튼 클릭 핸들러)에서 직접 부르면 화면이 멈춘다 - Poll()/RunZoneAutoTuneAsync와 동일하게 전부
         // 백그라운드 스레드(Task.Run 델리게이트 안)에서 수행한다.
         _ = Task.Run(async () =>
         {
             var hw = HardwareCommunicationService.Instance;
-            if (run)
+            await _tempRunCommitLock.WaitAsync();
+            try
             {
-                // 사용자 보고 : 키패드로 SV를 바꿔도 장치에는 반영 안 되고 이전 값이 남아있는 사례 - ON을
-                // 누르는 시점에 현재 SV를 한 번 더 재전송해 이 유실을 자연스럽게 복구한다.
-                hw.SetTemp(SetTemp);
+                if (myGeneration != _tempRunCommitGeneration) return; // 그 사이 더 최신 요청이 들어옴 - 폐기.
+                if (run)
+                {
+                    // 사용자 보고 : 키패드로 SV를 바꿔도 장치에는 반영 안 되고 이전 값이 남아있는 사례 - ON을
+                    // 누르는 시점에 현재 SV를 한 번 더 재전송해 이 유실을 자연스럽게 복구한다.
+                    hw.SetTemp(SetTemp);
+                }
+                if (run) hw.TempRun(); else hw.TempStop();
             }
-            int targetVal = run ? TM2_22CB.VAL_RUN : TM2_22CB.VAL_STOP;
-            if (run) hw.TempRun(); else hw.TempStop();
+            finally { _tempRunCommitLock.Release(); }
             if (run)
             {
                 while (myGeneration == _tempRunCommitGeneration && !hw.IsSafeConfigApplied())

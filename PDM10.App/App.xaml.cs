@@ -105,10 +105,17 @@ public partial class App : Application
         // SV=30/STOP/펌프 정지는 목표값만 세팅해서 이벤트를 걸어두고 곧장 다음 단계(메인 화면 표시)로
         // 넘어간다. 실제 반영은 이후 HardwareCommunicationService.Poll()이 백그라운드에서 계속
         // 조정한다(30초 넘게 안 맞으면 알람이 뜨지만, 그동안 화면은 막혀있지 않는다).
+        // 사용자 보고(전체 브랜치 리뷰 반영) : 반영 확인을 기다리지 않는 것과, 통신 자체를 UI 스레드에서
+        // 하는 것은 다른 문제다 - SetTemp/TempStop/PumpStop도 최대 1초짜리 블로킹 RS-485 쓰기라(장치가
+        // 응답 없으면 그만큼 로딩화면이 멈춘다), 루프 없이 딱 한 번씩만 보내더라도 백그라운드 스레드에서
+        // 수행한다.
         var hw = HardwareCommunicationService.Instance;
-        hw.SetTemp(30);
-        hw.TempStop();
-        hw.PumpStop();
+        await Task.Run(() =>
+        {
+            hw.SetTemp(30);
+            hw.TempStop();
+            hw.PumpStop();
+        });
         AppState.Instance.SetTemp = 30; // DT 화면 표시값도 함께 맞춘다(위에서 info.SetTemp로 이미 복원된 값을 덮어씀).
         AppState.Instance.IsTempRunning = false; // DT 화면 토글도 실제 상태와 맞춘다(사용자 보고 : 토글이 ON으로 남아있어 혼동).
 

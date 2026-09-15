@@ -329,7 +329,12 @@ public class HardwareCommunicationService
                 // 사용자 요청(RS-485 이벤트 기반 재설계) : 목표값(_desired*)과 방금 읽은 실제값을 비교해
                 // 다르면 그 자리에서(백그라운드 스레드, Task.Run 델리게이트 안) 한 번 더 쓴다. UI 스레드로
                 // 돌아온 뒤(아래 anySuccess 판단부)에서는 절대 통신하지 않는다.
-                if (pollRs485)
+                // 사용자 보고(전체 브랜치 리뷰 반영) : PID 구간 오토튜닝(RunZoneAutoTuneAsync)은 _desired*를
+                // 거치지 않고 장치에 직접 SV/RUN/PID를 쓴다 - 오토튜닝이 진행 중일 때도 이 조정 로직이 계속
+                // 돌면, 오토튜닝이 설정한 값(대표온도/RUN)을 매 틱마다 예전 목표값(예: 시작 시 30도/STOP)으로
+                // 되돌려써서 오토튜닝이 엉뚱한 온도로 진행되거나 RUN 확인 루프가 영원히 STOP만 읽어 멈춘다 -
+                // 오토튜닝 중에는 이 블록 전체를 건너뛴다.
+                if (pollRs485 && _zoneAutoTuneCts == null)
                 {
                     int? desiredSv; int? desiredRunStop; (double MlPerMin, bool IsWet, bool Run)? desiredPump;
                     (double MlPerMin, bool IsWet, bool Run)? lastSentPump;
@@ -576,9 +581,13 @@ public class HardwareCommunicationService
 
     public void SetTemp(double tempC)
     {
-        if (!IsRs485Connected) return;
+        // 사용자 보고(전체 브랜치 리뷰 반영) : 연결이 끊긴 순간 들어온 명령이 그냥 사라지면(IsRs485Connected
+        // 체크를 목표값 세팅보다 먼저 하면) 재연결돼도 아무도 그 목표를 기억하지 못해 영원히 반영 안 된다 -
+        // 목표값은 연결 여부와 무관하게 항상 기록하고, 실제 쓰기 시도만 연결 상태로 가드한다(재연결되면
+        // Poll()이 다음 틱에 알아서 조정한다).
         int target = Math.Clamp((int)Math.Round(tempC), 30, 80);
         lock (_reconcileGate) { _desiredSv = target; }
+        if (!IsRs485Connected) return;
         ApplyPidZoneIfNeeded(tempC);
         TryWriteSv(target);
     }
@@ -646,8 +655,8 @@ public class HardwareCommunicationService
 
     private void SetDesiredRunStop(int target)
     {
-        if (!IsRs485Connected) return;
         lock (_reconcileGate) { _desiredRunStop = target; }
+        if (!IsRs485Connected) return;
         TryWriteRunStop(target);
     }
 
@@ -662,21 +671,21 @@ public class HardwareCommunicationService
 
     public void SetPump(double mlPerMin, bool isWet)
     {
-        if (!IsRs485Connected) return;
         var target = (mlPerMin, isWet, Run: true);
         lock (_reconcileGate) { _desiredPump = target; }
+        if (!IsRs485Connected) return;
         TryWritePump(target);
     }
 
     public void PumpStop()
     {
-        if (!IsRs485Connected) return;
         (double MlPerMin, bool IsWet, bool Run) target;
         lock (_reconcileGate)
         {
             target = _desiredPump is { } p ? (p.MlPerMin, p.IsWet, false) : (0, false, false);
             _desiredPump = target;
         }
+        if (!IsRs485Connected) return;
         TryWritePump(target);
     }
 
