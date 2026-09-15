@@ -796,6 +796,10 @@ public class HardwareCommunicationService
                 try { ok = await Task.Run(() => _tm22cb.IsSafeOutputConfigOk(), ct); }
                 catch (OperationCanceledException) { throw; }
                 catch { ok = false; }
+                // 사용자 보고(실시간 진단 표시줄이 비어 보임) : 기존에는 RUN 확인까지 끝난 뒤에야
+                // 진단 표시줄을 채워서, 안전설정/RUN 확인 단계에서 오래 머무르면 표시줄이 계속 비어
+                // 있었다 - 각 확인 루프 반복마다도 갱신해 튜닝 시작 전부터 CH1/CH2 등이 바로 보이게 한다.
+                await Task.Run(() => UpdateTuneDiagnostics(0), ct);
                 if (ok) break;
             }
             currentStep = "RUN 확인";
@@ -810,6 +814,7 @@ public class HardwareCommunicationService
                 try { runStopVal = await Task.Run(() => _tm22cb.ReadRunStop(), ct); }
                 catch (OperationCanceledException) { throw; }
                 catch { continue; }
+                await Task.Run(() => UpdateTuneDiagnostics(0), ct);
                 if (runStopVal == TM2_22CB.VAL_RUN) break;
             }
 
