@@ -840,10 +840,23 @@ public class HardwareCommunicationService
             // 반복마다가 아니라 각 단계 진입 시 한 번만 갱신한다.
             await Task.Run(() => UpdateTuneDiagnostics(0), ct);
 
+            // 사용자 보고("오토튜닝 안돼" - 1~2분 동안 화면이 그대로 멈춰 아무 표시도 없었음) : 이 아래
+            // 두 확인 루프가 hw.md의 통신 타임아웃(3분) 정책과 달리 while(true)로 무한 재시도만 하고
+            // 있었다 - CLAUDE.md/hw.md가 명시한 3분 타임아웃을 여기도 적용해, 장치가 계속 응답이
+            // 없거나(전원 차단 등) 안전설정/RUN이 끝내 반영되지 않으면 조용히 영원히 도는 대신 명확한
+            // 실패로 끝낸다. progress?.Report도 단계 진입 시 남겨 StatusText가 최소한 "지금 이 단계
+            // 중"이라는 걸 보여주게 한다(이전엔 이 구간에서 아무 보고도 없었다).
             currentStep = "안전설정 확인";
+            progress?.Report("안전설정 확인 중...");
+            var safeConfigTimeout = Stopwatch.StartNew();
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
+                if (safeConfigTimeout.Elapsed > TimeSpan.FromMinutes(3))
+                {
+                    await StopHeaterAsync();
+                    return (false, "안전설정 확인이 3분 내에 반영되지 않아 오토튜닝을 중단했습니다.");
+                }
                 try { await Task.Run(() => _tm22cb.EnsureSafeOutputConfig(), ct); }
                 catch (OperationCanceledException) { throw; }
                 catch { /* 순간 통신 오류 - 다음 반복에서 재시도 */ }
@@ -854,10 +867,19 @@ public class HardwareCommunicationService
                 catch { ok = false; }
                 if (ok) break;
             }
+            await Task.Run(() => UpdateTuneDiagnostics(0), ct);
+
             currentStep = "RUN 확인";
+            progress?.Report("RUN 확인 중...");
+            var runConfirmTimeout = Stopwatch.StartNew();
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
+                if (runConfirmTimeout.Elapsed > TimeSpan.FromMinutes(3))
+                {
+                    await StopHeaterAsync();
+                    return (false, "RUN 확인이 3분 내에 반영되지 않아 오토튜닝을 중단했습니다.");
+                }
                 try { await Task.Run(() => _tm22cb.Run(), ct); }
                 catch (OperationCanceledException) { throw; }
                 catch { /* 순간 통신 오류 - 다음 반복에서 재시도 */ }
