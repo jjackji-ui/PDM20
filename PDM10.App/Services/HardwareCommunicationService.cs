@@ -759,6 +759,9 @@ public class HardwareCommunicationService
             catch { /* 복구 실패는 무시 - 다음 SetTemp가 어차피 _lastAppliedZoneIndex=-1로 재확인한다 */ }
         }
 
+        // 사용자 보고(실기 진단) : 어느 단계에서 실패했는지 알아야 원인을 좁힐 수 있다 - 각 단계 진입
+        // 직전에 갱신해두고, 실패 시(catch) 메시지에 그대로 포함한다(임시 진단용).
+        string currentStep = "SV 설정";
         try
         {
             await Task.Run(() =>
@@ -770,6 +773,7 @@ public class HardwareCommunicationService
             AppState.Instance.SetTemp = (int)Math.Round(repTemp);
             AppState.Instance.IsTempRunning = true;
 
+            currentStep = "안전설정 확인";
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
@@ -778,6 +782,7 @@ public class HardwareCommunicationService
                 bool ok = await Task.Run(() => _tm22cb.IsSafeOutputConfigOk(), ct);
                 if (ok) break;
             }
+            currentStep = "RUN 확인";
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
@@ -787,14 +792,17 @@ public class HardwareCommunicationService
                 if (runStopVal == TM2_22CB.VAL_RUN) break;
             }
 
+            currentStep = "PID 스냅샷 읽기";
             var snapshot = await Task.Run(() => _tm22cb.ReadHeatingPid(), ct);
             preTunePid = (snapshot.ProportionalBandRaw, snapshot.IntegralTimeSec, snapshot.DerivationTimeSec);
 
             // 이 지점부터(StartAutoTuning 호출 이후) 성공 이전까지는 장치 PID가 알 수 없는 상태다.
             _lastAppliedZoneIndex = -1;
+            currentStep = "오토튜닝 시작 명령";
             await Task.Run(() => _tm22cb.StartAutoTuning(), ct);
             progress?.Report($"오토튜닝 시작 (대표온도 {repTemp:0.#}도)");
 
+            currentStep = "오토튜닝 시작 확인(10초 이내)";
             bool sawStarted = false;
             var startCheck = Stopwatch.StartNew();
             while (!sawStarted && startCheck.Elapsed < TimeSpan.FromSeconds(10))
@@ -813,6 +821,7 @@ public class HardwareCommunicationService
                 return (false, "오토튜닝이 시작되지 않았습니다.");
             }
 
+            currentStep = "오토튜닝 진행 확인";
             var sw = Stopwatch.StartNew();
             while (sw.Elapsed < TimeSpan.FromMinutes(60))
             {
@@ -857,7 +866,7 @@ public class HardwareCommunicationService
             // 같은 방식으로 실제 예외 종류/메시지를 그대로 보여준다(임시 진단용 - 원인 파악되면 되돌려도 됨).
             OnRs485PollFailure();
             await RestorePreTunePidAsync();
-            return (false, $"통신 오류로 오토튜닝이 중단되었습니다. (예외 발생 : {ex.GetType().Name} - {ex.Message})");
+            return (false, $"통신 오류로 오토튜닝이 중단되었습니다. [{currentStep} 단계] (예외 발생 : {ex.GetType().Name} - {ex.Message})");
         }
         finally
         {
