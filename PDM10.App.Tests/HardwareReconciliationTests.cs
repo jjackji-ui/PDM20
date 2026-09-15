@@ -50,6 +50,24 @@ public class HardwareReconciliationTests
     {
         Assert.False(HardwareCommunicationServiceTestHooks.ShouldRaiseAlarm(null, DateTime.Now, alarmRaised: false, TimeSpan.FromSeconds(30)));
     }
+
+    [Fact]
+    public async Task WaitUntilAppliedAsync_ReturnsOnceConditionBecomesTrue()
+    {
+        int calls = 0;
+        bool IsApplied() => ++calls >= 3;
+        await HardwareCommunicationService.Instance.WaitUntilAppliedAsync(IsApplied, CancellationToken.None);
+        Assert.True(calls >= 3);
+    }
+
+    [Fact]
+    public async Task WaitUntilAppliedAsync_ThrowsWhenCancelled()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => HardwareCommunicationService.Instance.WaitUntilAppliedAsync(() => false, cts.Token));
+    }
 }
 
 internal static class HardwareCommunicationServiceTestHooks

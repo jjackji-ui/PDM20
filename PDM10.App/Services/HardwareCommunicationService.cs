@@ -272,6 +272,7 @@ public class HardwareCommunicationService
             double? presentTemp = null;
             double? presentTempCh2 = null;
             bool? heatingOn = null;
+            int? heatingOnRaw = null;
             int? deviceSv = null;
             Exception? presentTempEx = null;
             Exception? presentTempCh2Ex = null;
@@ -305,7 +306,7 @@ public class HardwareCommunicationService
                     // 사용자 요청 : DT 화면 Fan을 CH1 실제 출력(SSR 순간 ON/OFF)이 아니라 CH1 RUN/STOP 상태에
                     // 연동한다 - RUN 중에는 PID 제어로 출력이 짧은 주기로 켜졌다 꺼졌다 할 수 있는데(순간
                     // 출력 기준이면 Fan이 그때마다 깜빡임), 실제 팬은 RUN 중 계속 도는 것이 맞다.
-                    try { heatingOn = _tm22cb.ReadRunStop() == TM2_22CB.VAL_RUN; }
+                    try { heatingOnRaw = _tm22cb.ReadRunStop(); heatingOn = heatingOnRaw == TM2_22CB.VAL_RUN; }
                     catch (Exception ex) { heatingOnEx = ex; }
                     try { deviceSv = _tm22cb.ReadCurrentSv(); } // 사용자 요청 : IO 모니터 SV(설정)를 실제 장치값으로 표시
                     catch (Exception ex) { deviceSvEx = ex; }
@@ -323,6 +324,20 @@ public class HardwareCommunicationService
                         rs485Reconnected = true;
                     }
                     catch { try { _bus.Close(); } catch { /* 이미 닫혀있거나 열기 자체가 실패한 경우 - 무시 */ } }
+                }
+
+                // 사용자 요청(RS-485 이벤트 기반 재설계) : 목표값(_desired*)과 방금 읽은 실제값을 비교해
+                // 다르면 그 자리에서(백그라운드 스레드, Task.Run 델리게이트 안) 한 번 더 쓴다. UI 스레드로
+                // 돌아온 뒤(아래 anySuccess 판단부)에서는 절대 통신하지 않는다.
+                if (pollRs485)
+                {
+                    int? desiredSv; int? desiredRunStop; (double MlPerMin, bool IsWet, bool Run)? desiredPump;
+                    lock (_reconcileGate) { desiredSv = _desiredSv; desiredRunStop = _desiredRunStop; desiredPump = _desiredPump; }
+
+                    if (desiredSv is { } dsv && deviceSvEx == null && deviceSv != dsv) TryWriteSv(dsv);
+                    if (desiredRunStop is { } drs && heatingOnEx == null && heatingOnRaw != drs) TryWriteRunStop(drs);
+                    if (safeConfigEx == null && !SafeConfigOk(safeConfigRaw)) TryWriteSafeConfig();
+                    if (desiredPump is { } dp && _lastSentPump != dp) TryWritePump(dp);
                 }
             });
 
@@ -377,13 +392,15 @@ public class HardwareCommunicationService
 
                 lock (_reconcileGate)
                 {
-                    _actualRunStopRaw = null; // Step 3(Task 3)에서 heatingOnRaw를 읽는 코드와 함께 채워진다 - 지금은 자리만 잡아둔다.
+                    if (heatingOnEx == null) _actualRunStopRaw = heatingOnRaw;
                     if (deviceSvEx == null) _actualSv = deviceSv;
                     if (safeConfigEx == null) _actualSafeConfig = safeConfigRaw;
                 }
 
                 if (anySuccess) _rs485ConsecutiveFailures = 0;
                 else OnRs485PollFailure();
+
+                UpdateMismatchAlarms();
             }
             else if (tryReconnectRs485 && rs485Reconnected)
             {
@@ -398,6 +415,37 @@ public class HardwareCommunicationService
         finally
         {
             _pollInFlight = false;
+        }
+    }
+
+    // 사용자 요청(RS-485 이벤트 기반 재설계) : UI 스레드에서(통신 없이, 가볍게) 각 필드의 불일치
+    // 지속시간을 확인하고, 30초 넘게 지속됐으면 알람을 한 번만 기록한다. 해소되면 다음 tick에 자동으로
+    // 리셋되어(mismatch=false) 다음에 또 오래 불일치하면 다시 알람이 뜰 수 있다.
+    private void UpdateMismatchAlarms()
+    {
+        lock (_reconcileGate)
+        {
+            CheckMismatchAlarm(ref _svMismatchSince, ref _svAlarmRaised,
+                _desiredSv is { } d1 && _actualSv != d1, "온도 설정값(SV)");
+            CheckMismatchAlarm(ref _runStopMismatchSince, ref _runStopAlarmRaised,
+                _desiredRunStop is { } d2 && _actualRunStopRaw != d2, "RUN/STOP");
+            CheckMismatchAlarm(ref _safeConfigMismatchSince, ref _safeConfigAlarmRaised,
+                !SafeConfigOk(_actualSafeConfig), "안전설정(Operating Type/Stop MV/Manual Reset)");
+            CheckMismatchAlarm(ref _pumpMismatchSince, ref _pumpAlarmRaised,
+                _desiredPump is { } d3 && _lastSentPump != d3, "펌프");
+        }
+    }
+
+    private void CheckMismatchAlarm(ref DateTime? since, ref bool alarmRaised, bool mismatched, string label)
+    {
+        if (!mismatched) { since = null; alarmRaised = false; return; }
+        since ??= DateTime.Now;
+        if (ShouldRaiseAlarm(since, DateTime.Now, alarmRaised, MismatchAlarmThreshold))
+        {
+            MeasurementRepository.InsertAlarm(null, "CONFIG_MISMATCH",
+                $"{label}이(가) {MismatchAlarmThreshold.TotalSeconds:0}초 넘게 장치에 반영되지 않고 있습니다(계속 재시도 중).");
+            AppState.Instance.StatusText = $"[알람] {label} 반영 지연 - 계속 재시도 중";
+            alarmRaised = true;
         }
     }
 
@@ -528,8 +576,15 @@ public class HardwareCommunicationService
     public void SetTemp(double tempC)
     {
         if (!IsRs485Connected) return;
+        int target = Math.Clamp((int)Math.Round(tempC), 30, 80);
+        lock (_reconcileGate) { _desiredSv = target; }
         ApplyPidZoneIfNeeded(tempC);
-        try { _tm22cb.SetTemp(tempC); _rs485ConsecutiveFailures = 0; }
+        TryWriteSv(target);
+    }
+
+    private void TryWriteSv(int target)
+    {
+        try { _tm22cb.SetTemp(target); _rs485ConsecutiveFailures = 0; }
         catch { OnRs485PollFailure(); }
     }
 
@@ -555,31 +610,13 @@ public class HardwareCommunicationService
         catch { OnRs485PollFailure(); } // 실패 시 _lastAppliedZoneIndex를 갱신하지 않아 다음 SetTemp 때 재시도된다.
     }
 
-    // 사용자 요청 : SetTemp가 실제로 장치에 반영됐는지 재시도 로직에서 확인할 때 쓴다.
-    public bool TryReadCurrentSv(out int sv)
+    private void TryWriteSafeConfig()
     {
-        if (!IsRs485Connected) { sv = 0; return false; }
-        try { sv = _tm22cb.ReadCurrentSv(); _rs485ConsecutiveFailures = 0; return true; }
-        catch { OnRs485PollFailure(); sv = 0; return false; }
-    }
-
-    // 사용자 요청 : Operating Type(가열/냉각)과 Stop MV(정지 시 출력값) 파라미터가 잘못 설정되어 있으면
-    // SV/RUN-STOP과 무관하게 히터가 계속 켜져 있을 수 있어(Tm22cbClient.EnsureSafeOutputConfig 참고) 시작
-    // 시 항상 안전값으로 강제한다.
-    public void EnsureTempSafeOutputConfig()
-    {
-        if (!IsRs485Connected) return;
         try { _tm22cb.EnsureSafeOutputConfig(); _rs485ConsecutiveFailures = 0; }
         catch { OnRs485PollFailure(); }
     }
 
-    // 사용자 요청 : EnsureTempSafeOutputConfig가 실제로 반영됐는지 재시도 로직에서 확인할 때 쓴다.
-    public bool TryVerifySafeOutputConfig(out bool ok)
-    {
-        if (!IsRs485Connected) { ok = false; return false; }
-        try { ok = _tm22cb.IsSafeOutputConfigOk(); _rs485ConsecutiveFailures = 0; return true; }
-        catch { OnRs485PollFailure(); ok = false; return false; }
-    }
+    public bool IsSafeConfigApplied() { lock (_reconcileGate) return SafeConfigOk(_actualSafeConfig); }
 
     // 사용자 요청 : "TM1(CH1)의 모든 파라미터 값을 읽어달라" + "어드레스 값도" + "IO 모니터처럼 큰 화면에
     // 전체 파라미터 다 나오게" - DT 화면의 CH1 파라미터 화면(OpenTm22cbParamsCommand)을 열 때 이 하나로
@@ -603,40 +640,68 @@ public class HardwareCommunicationService
         }
     }
 
-    public void TempRun()
+    public void TempRun() => SetDesiredRunStop(TM2_22CB.VAL_RUN);
+    public void TempStop() => SetDesiredRunStop(TM2_22CB.VAL_STOP);
+
+    private void SetDesiredRunStop(int target)
     {
         if (!IsRs485Connected) return;
-        try { _tm22cb.Run(); _rs485ConsecutiveFailures = 0; }
+        lock (_reconcileGate) { _desiredRunStop = target; }
+        TryWriteRunStop(target);
+    }
+
+    private void TryWriteRunStop(int target)
+    {
+        try { if (target == TM2_22CB.VAL_RUN) _tm22cb.Run(); else _tm22cb.Stop(); _rs485ConsecutiveFailures = 0; }
         catch { OnRs485PollFailure(); }
     }
 
-    public void TempStop()
-    {
-        if (!IsRs485Connected) return;
-        try { _tm22cb.Stop(); _rs485ConsecutiveFailures = 0; }
-        catch { OnRs485PollFailure(); }
-    }
-
-    // 사용자 요청 : TempRun/TempStop이 실제로 반영됐는지 재시도 로직에서 확인할 때 쓴다.
-    public bool TryReadCurrentRunStop(out int runStop)
-    {
-        if (!IsRs485Connected) { runStop = 0; return false; }
-        try { runStop = _tm22cb.ReadRunStop(); _rs485ConsecutiveFailures = 0; return true; }
-        catch { OnRs485PollFailure(); runStop = 0; return false; }
-    }
+    public bool IsSvApplied(int targetSv) { lock (_reconcileGate) return _actualSv == targetSv; }
+    public bool IsRunStopApplied(int targetRunStop) { lock (_reconcileGate) return _actualRunStopRaw == targetRunStop; }
 
     public void SetPump(double mlPerMin, bool isWet)
     {
         if (!IsRs485Connected) return;
-        try { _dm420pr.SetSpeed(mlPerMin, isWet); _rs485ConsecutiveFailures = 0; }
-        catch { OnRs485PollFailure(); }
+        var target = (mlPerMin, isWet, Run: true);
+        lock (_reconcileGate) { _desiredPump = target; }
+        TryWritePump(target);
     }
 
     public void PumpStop()
     {
         if (!IsRs485Connected) return;
-        try { _dm420pr.Stop(); _rs485ConsecutiveFailures = 0; }
+        (double MlPerMin, bool IsWet, bool Run) target;
+        lock (_reconcileGate)
+        {
+            target = _desiredPump is { } p ? (p.MlPerMin, p.IsWet, false) : (0, false, false);
+            _desiredPump = target;
+        }
+        TryWritePump(target);
+    }
+
+    private void TryWritePump((double MlPerMin, bool IsWet, bool Run) target)
+    {
+        try
+        {
+            if (target.Run) _dm420pr.SetSpeed(target.MlPerMin, target.IsWet); else _dm420pr.Stop();
+            lock (_reconcileGate) { _lastSentPump = target; }
+            _rs485ConsecutiveFailures = 0;
+        }
         catch { OnRs485PollFailure(); }
+    }
+
+    public bool IsPumpApplied() { lock (_reconcileGate) return _lastSentPump == _desiredPump; }
+
+    // 통신을 직접 하지 않는다(Poll()이 이미 조정 중) - 캐시값만 짧은 간격으로 확인한다. 취소되지 않는
+    // 한 스스로 포기하지 않는다(오래 지속되는 불일치에 대한 알림은 UpdateMismatchAlarms가 담당하고,
+    // 이 헬퍼는 계속 기다린다 - 사용자 결정: "재시도는 멈추지 않는다").
+    public async Task WaitUntilAppliedAsync(Func<bool> isApplied, CancellationToken ct)
+    {
+        while (!isApplied())
+        {
+            ct.ThrowIfCancellationRequested();
+            await Task.Delay(300, ct);
+        }
     }
 
     // 사용자 요청 : 구간 대표온도로 오토튜닝을 실행해 결과 PID를 읽어와 해당 구간에 저장한다.
