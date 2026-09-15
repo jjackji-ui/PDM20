@@ -849,13 +849,15 @@ public class HardwareCommunicationService
             await RestorePreTunePidAsync();
             return (false, "사용자가 취소했습니다.");
         }
-        catch
+        catch (Exception ex)
         {
             // 이 메서드 내 다른 하드웨어 호출이 실패해도 다른 public 메서드와 같은 규칙(예외를 밖으로
             // 내보내지 않고 OnRs485PollFailure로 집계)을 지킨다.
+            // 사용자 보고(실기 진단) : "통신 오류"로만 뭉뚱그리면 원인을 못 좁힌다 - ReadAllTempCh1ParametersReport와
+            // 같은 방식으로 실제 예외 종류/메시지를 그대로 보여준다(임시 진단용 - 원인 파악되면 되돌려도 됨).
             OnRs485PollFailure();
             await RestorePreTunePidAsync();
-            return (false, "통신 오류로 오토튜닝이 중단되었습니다.");
+            return (false, $"통신 오류로 오토튜닝이 중단되었습니다. (예외 발생 : {ex.GetType().Name} - {ex.Message})");
         }
         finally
         {
