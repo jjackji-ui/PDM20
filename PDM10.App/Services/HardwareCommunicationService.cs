@@ -292,7 +292,13 @@ public class HardwareCommunicationService
                     }
                     catch (Exception ex) { arioEx = ex; }
                 }
-                if (pollRs485)
+                // 사용자 보고(실기 진단) : PID 구간 오토튜닝 중에도 Poll()이 이 읽기들을 계속 시도하면
+                // RunZoneAutoTuneAsync 자신의 통신과 같은 RS-485 버스를 두고 경쟁해(둘 다 lock으로 직렬화는
+                // 되지만 그만큼 서로 대기시간이 늘어나) 오토튜닝 쪽 요청이 1초 타임아웃을 넘겨버리는
+                // TimeoutException이 실제로 재현됐다 - 오토튜닝 중에는 Poll()이 이 틱의 RS-485 읽기 자체를
+                // 건너뛴다(오토튜닝이 필요한 통신은 전부 자체적으로 한다). 재연결 카운터(_rs485ReconnectTickCounter)는
+                // 실제 연결 여부(IsRs485Connected)만 보고 판단하므로 영향받지 않는다.
+                if (pollRs485 && _zoneAutoTuneCts == null)
                 {
                     // 사용자 보고 : "TM2 연결이 끊겼다는데 온도값은 계속 읽힌다" - CH1 RUN 상태(Fan 연동용,
                     // 나중에 추가된 부가 기능)를 온도 읽기와 같은 try 블록에 묶으면, 그게 실패할 때 이미
@@ -372,7 +378,7 @@ public class HardwareCommunicationService
                 }
             }
 
-            if (pollRs485)
+            if (pollRs485 && _zoneAutoTuneCts == null)
             {
                 // 사용자 보고 : 두 읽기 중 하나만 실패해도 RS-485 전체가 끊긴 걸로 처리되던 문제 수정 -
                 // 각각 독립적으로 반영하고, 최소 하나라도 성공하면 연속 실패 카운트를 리셋한다(장치와
