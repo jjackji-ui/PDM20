@@ -854,8 +854,19 @@ public class HardwareCommunicationService
                 ct.ThrowIfCancellationRequested();
                 if (safeConfigTimeout.Elapsed > TimeSpan.FromMinutes(3))
                 {
+                    // 사용자 보고(전 구간 동일 단계에서 동일하게 실패 - 순간 오류가 아니라 지속적인 문제로
+                    // 보임) : 어느 값이 안 맞는지 화면에서 바로 보이도록 마지막으로 읽은 실제값을
+                    // 목표값과 함께 메시지에 담는다(이 읽기 자체가 실패해도 원래 타임아웃 메시지는
+                    // 그대로 반환한다).
+                    string detail = "";
+                    try
+                    {
+                        var cfg = await Task.Run(() => _tm22cb.ReadSafeOutputConfig(), ct);
+                        detail = $" (현재값 : OperatingType={cfg.OperatingType}, StopMv={cfg.StopMv}, ManualReset={cfg.ManualReset} / 목표값 : OperatingType={TM2_22CB.VAL_OPERATING_TYPE_HEATING}, StopMv=0, ManualReset=0)";
+                    }
+                    catch { /* 진단용 추가 읽기 실패는 무시 */ }
                     await StopHeaterAsync();
-                    return (false, "안전설정 확인이 3분 내에 반영되지 않아 오토튜닝을 중단했습니다.");
+                    return (false, $"안전설정 확인이 3분 내에 반영되지 않아 오토튜닝을 중단했습니다.{detail}");
                 }
                 try { await Task.Run(() => _tm22cb.EnsureSafeOutputConfig(), ct); }
                 catch (OperationCanceledException) { throw; }
@@ -877,8 +888,15 @@ public class HardwareCommunicationService
                 ct.ThrowIfCancellationRequested();
                 if (runConfirmTimeout.Elapsed > TimeSpan.FromMinutes(3))
                 {
+                    string detail = "";
+                    try
+                    {
+                        var runStopNow = await Task.Run(() => _tm22cb.ReadRunStop(), ct);
+                        detail = $" (현재값 : RunStop={runStopNow} / 목표값 : RunStop={TM2_22CB.VAL_RUN})";
+                    }
+                    catch { /* 진단용 추가 읽기 실패는 무시 */ }
                     await StopHeaterAsync();
-                    return (false, "RUN 확인이 3분 내에 반영되지 않아 오토튜닝을 중단했습니다.");
+                    return (false, $"RUN 확인이 3분 내에 반영되지 않아 오토튜닝을 중단했습니다.{detail}");
                 }
                 try { await Task.Run(() => _tm22cb.Run(), ct); }
                 catch (OperationCanceledException) { throw; }
