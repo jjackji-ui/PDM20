@@ -26,6 +26,10 @@ public class HardwareCommunicationService
     private ushort _doState; // DO08N 8비트 전체 상태 (레지스터 1개를 통째로 씀)
     private int _arioConsecutiveFailures;
     private int _rs485ConsecutiveFailures;
+    // 사용자 보고(진단 표시줄이 몇 초 간격으로 깜빡임) : 가열 조작량(MV)은 AppState에 sticky하게 보관되는
+    // 값이 없어 Poll()의 이번 틱 읽기 결과가 실패하면 바로 "-"로 표시됐다 - PresentTemp/DeviceSv 등
+    // 다른 값들처럼 마지막 성공값을 들고 있다가, 실패한 틱에는 이 값을 그대로 보여준다.
+    private int? _lastHeatingMv;
     private bool _arioConnected;
     private bool _rs485Connected;
     // 사용자 보고 : SV 반영 확인(재시도) 로직이 짧은 시간에 통신을 여러 번 시도하다 우연히 3회 연속
@@ -428,13 +432,20 @@ public class HardwareCommunicationService
                 // 사용자 요청 : PID 구간 팝업을 열면(오토튜닝 시작 전이라도) 곧바로 CH1/CH2/SV/RUN/가열출력이
                 // 보여야 한다 - 오토튜닝 중에는 이 블록 자체가 건너뛰어지므로(위 if 조건), 그때는
                 // RunZoneAutoTuneAsync의 UpdateTuneDiagnostics 호출이 대신 표시줄을 채운다.
+                // 사용자 보고(몇 초 간격으로 값이 "-"로 깜빡임) : 이번 틱의 읽기 결과(presentTemp 등)를
+                // 그대로 썼더니, RS-485 순간 오류(이 장비에서 정상적으로 가끔 발생 - 코드 전체가 재시도
+                // 구조인 이유) 한 번만으로도 그 값이 "-"로 표시됐다 - 위에서 이미 갱신한 sticky한
+                // AppState 값(PresentTemp/PresentTempCh2/DeviceSv/IsCh1Running, 실패한 틱엔 마지막
+                // 성공값을 그대로 유지)과 _lastHeatingMv를 그대로 써서 DT 화면 다른 값들과 동일하게
+                // 순간 오류에 깜빡이지 않게 한다.
+                if (heatingMvEx == null && heatingMv is { } mvv) _lastHeatingMv = mvv;
                 if (AppState.Instance.PidZonesVisible)
                 {
-                    string ch1Str = presentTempEx == null && presentTemp is { } ch1v ? ch1v.ToString("0.0") : "-";
-                    string ch2Str = presentTempCh2Ex == null && presentTempCh2 is { } ch2v ? ch2v.ToString("0.0") : "-";
-                    string svStr = deviceSvEx == null && deviceSv is { } svv ? svv.ToString() : "-";
-                    string runStr = heatingOnEx == null ? (heatingOn == true ? "ON" : "OFF") : "-";
-                    string mvStr = heatingMvEx == null && heatingMv is { } mvv ? mvv.ToString() : "-";
+                    string ch1Str = AppState.Instance.PresentTemp.ToString("0.0");
+                    string ch2Str = AppState.Instance.PresentTempCh2.ToString("0.0");
+                    string svStr = AppState.Instance.DeviceSv?.ToString() ?? "-";
+                    string runStr = AppState.Instance.IsCh1Running ? "ON" : "OFF";
+                    string mvStr = _lastHeatingMv?.ToString() ?? "-";
                     AppState.Instance.TuneDiagnosticsText =
                         $"CH1 {ch1Str}℃  |  CH2 {ch2Str}℃  |  SV {svStr}℃  |  RUN {runStr}  |  가열출력 {mvStr}%  |  오토튜닝 대기";
                 }
