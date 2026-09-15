@@ -101,29 +101,14 @@ public partial class App : Application
         // PumpStop) 진행 메시지가 없어 "TM2-22CB 연결 확인"(90%) 뒤 화면이 바뀌지 않다가 곧바로 최종
         // 요약(100%)으로 건너뛰는 것처럼 보였다.
         progress.Report((95, "Initializing temperature/pump to safe state..."));
-        // 사용자 보고 : 프로그램을 재시작했는데 DT 화면 Fan이 켜져 있었다 - 직전 세션에서 TM2가 RUN
-        // 상태였다면, 이 안전 초기화의 TempStop()도 SetTemp/TempRun과 같은 RS-485 단발성 쓰기라 유실될
-        // 수 있어 실제로는 RUN 상태 그대로 남을 수 있었다. 실제로 반영됐는지 다시 읽어 확인하고, 반영될
-        // 때까지 재시도한다 - 단, 실 하드웨어가 없거나 연결 자체가 안 된 경우(시뮬레이션)에는 무한정
-        // 기다리지 않도록 IsRs485Connected가 꺼지면 즉시 빠져나온다.
-        await Task.Run(() =>
-        {
-            var hw = HardwareCommunicationService.Instance;
-            hw.SetTemp(30);
-            while (hw.IsRs485Connected)
-            {
-                hw.EnsureTempSafeOutputConfig();
-                Thread.Sleep(300);
-                if (hw.TryVerifySafeOutputConfig(out bool ok) && ok) break;
-            }
-            while (hw.IsRs485Connected)
-            {
-                hw.TempStop();
-                Thread.Sleep(300);
-                if (hw.TryReadCurrentRunStop(out int rs) && rs == TM2_22CB.VAL_STOP) break;
-            }
-            hw.PumpStop();
-        });
+        // 사용자 요청(오늘 실사용 중 재확인) : 시작 화면은 값이 실제로 반영될 때까지 기다리지 않는다 -
+        // SV=30/STOP/펌프 정지는 목표값만 세팅해서 이벤트를 걸어두고 곧장 다음 단계(메인 화면 표시)로
+        // 넘어간다. 실제 반영은 이후 HardwareCommunicationService.Poll()이 백그라운드에서 계속
+        // 조정한다(30초 넘게 안 맞으면 알람이 뜨지만, 그동안 화면은 막혀있지 않는다).
+        var hw = HardwareCommunicationService.Instance;
+        hw.SetTemp(30);
+        hw.TempStop();
+        hw.PumpStop();
         AppState.Instance.SetTemp = 30; // DT 화면 표시값도 함께 맞춘다(위에서 info.SetTemp로 이미 복원된 값을 덮어씀).
         AppState.Instance.IsTempRunning = false; // DT 화면 토글도 실제 상태와 맞춘다(사용자 보고 : 토글이 ON으로 남아있어 혼동).
 
