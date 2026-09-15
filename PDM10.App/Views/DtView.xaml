@@ -663,10 +663,24 @@
                         <Button Width="90" Height="28" Content="{Binding PidZoneB2Display}"
                                 Background="White" BorderBrush="#999999" Command="{Binding OpenKeypadCommand}" CommandParameter="PidZoneB2"/>
                     </StackPanel>
-                    <!-- 사용자 요청 : 3구간을 순서대로(이미 튜닝완료된 구간도 포함) 한 번에 다시 튜닝한다. -->
-                    <Button DockPanel.Dock="Top" Content="전체 구간 튜닝 실행(다시 실행)" Height="34" Margin="0,0,0,14"
-                            Background="#2FAE60" Foreground="White" BorderThickness="0"
-                            Command="{Binding TuneAllZonesCommand}"/>
+                    <!-- 사용자 요청 : 3구간을 순서대로(이미 튜닝완료된 구간도 포함) 한 번에 다시 튜닝한다.
+                         "전체취소"는 지금 도는 구간까지 멈추고 시퀀스 전체를 종료한다(구간별 취소 버튼은
+                         그 구간만 멈추고 다음 구간으로 계속 진행 - RunOneZoneTuneAsync/OnTuneAllZonesAsync 참고). -->
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                        <Button Width="260" Height="34" Content="전체 구간 튜닝 실행(다시 실행)"
+                                Background="#2FAE60" Foreground="White" BorderThickness="0"
+                                Command="{Binding TuneAllZonesCommand}"/>
+                        <Button Width="120" Height="34" Content="전체취소" Margin="10,0,0,0"
+                                Background="#CC3333" Foreground="White" BorderThickness="0"
+                                Command="{Binding CancelAllZonesTuneCommand}"/>
+                    </StackPanel>
+                    <!-- 사용자 요청 : 오토튜닝 중에는 Poll()이 통신을 쉬어 평소 실시간 표시가 멈추므로,
+                         CH1/CH2 온도·SV·RUN·가열출력·오토튜닝 상태를 여기 따로 보여준다. -->
+                    <Border DockPanel.Dock="Top" Background="#F5F5F5" BorderBrush="#DDDDDD" BorderThickness="1"
+                            CornerRadius="4" Padding="10" Margin="0,0,0,14"
+                            Visibility="{Binding IsPidTuningInProgress, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding TuneDiagnosticsText}" FontFamily="Consolas" FontSize="13" Foreground="#333333" TextWrapping="Wrap"/>
+                    </Border>
                     <ItemsControl ItemsSource="{Binding PidZoneRows}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>

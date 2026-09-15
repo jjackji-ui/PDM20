@@ -45,6 +45,10 @@ public class Tm22cbClient(Rs485Bus bus)
     public int ReadCurrentSv() =>
         bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_SV, 1)[0];
 
+    // 사용자 요청 : 오토튜닝 중 실시간 진단 표시(가열측 조작량 %)에 쓴다.
+    public int ReadHeatingMv() =>
+        bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_HEATING_MV, 1)[0];
+
     public void Run() => bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_RUN_STOP, TM2_22CB.VAL_RUN);
     public void Stop() => bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_RUN_STOP, TM2_22CB.VAL_STOP);
 

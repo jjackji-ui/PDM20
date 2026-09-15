@@ -813,6 +813,8 @@ public class HardwareCommunicationService
                 if (runStopVal == TM2_22CB.VAL_RUN) break;
             }
 
+            await Task.Run(() => UpdateTuneDiagnostics(0), ct);
+
             currentStep = "PID 스냅샷 읽기";
             var snapshot = await Task.Run(() => _tm22cb.ReadHeatingPid(), ct);
             preTunePid = (snapshot.ProportionalBandRaw, snapshot.IntegralTimeSec, snapshot.DerivationTimeSec);
@@ -852,6 +854,8 @@ public class HardwareCommunicationService
                 ushort v;
                 try { v = await Task.Run(() => _tm22cb.ReadAutoTuningExecute(), ct); }
                 catch { continue; } // 순간 통신 오류는 다음 폴링에서 재시도
+
+                await Task.Run(() => UpdateTuneDiagnostics(v), ct);
 
                 if (v == 0)
                 {
@@ -896,6 +900,24 @@ public class HardwareCommunicationService
     }
 
     public void CancelZoneAutoTune() => _zoneAutoTuneCts?.Cancel();
+
+    // 사용자 요청 : 오토튜닝 중에는 Poll()이 쉬어서 DT 화면 평소 실시간 표시가 멈추므로, 오토튜닝이 이미
+    // 쥐고 있는 통신으로 직접 CH1/CH2 온도·SV·RUN 여부·가열 조작량·오토튜닝 상태를 읽어 보여준다. 이
+    // 메서드 자체도 블로킹 RS-485 읽기라 반드시 Task.Run 델리게이트 안에서만 호출한다. 실패해도(순간
+    // 통신 오류) 튜닝 자체를 막지 않도록 예외를 여기서 삼킨다 - 다음 주기에 다시 시도된다.
+    private void UpdateTuneDiagnostics(ushort autoTuningExecute)
+    {
+        try
+        {
+            var (ch1, ch2) = _tm22cb.ReadPresentTempBoth();
+            int sv = _tm22cb.ReadCurrentSv();
+            int runStop = _tm22cb.ReadRunStop();
+            int heatingMv = _tm22cb.ReadHeatingMv();
+            AppState.Instance.TuneDiagnosticsText =
+                $"CH1 {ch1:0.0}℃  |  CH2 {ch2:0.0}℃  |  SV {sv}℃  |  RUN {(runStop == TM2_22CB.VAL_RUN ? "ON" : "OFF")}  |  가열출력 {heatingMv}%  |  오토튜닝 {(autoTuningExecute == 1 ? "진행중" : "대기")}";
+        }
+        catch { /* 진단 표시 실패는 튜닝 자체에 영향 주지 않는다 */ }
+    }
 
     // 사용자 요청(전체 브랜치 리뷰 반영) : 구간 경계가 바뀌면 각 구간이 커버하는 온도 범위 자체가
     // 달라지므로, "마지막에 적용한 구간" 캐시가 더 이상 유효하다고 볼 수 없다 - 다음 SetTemp가 무조건

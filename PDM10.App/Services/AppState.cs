@@ -86,6 +86,7 @@ public class AppState : ViewModelBase
         ClosePidZonesCommand = new RelayCommand(_ => PidZonesVisible = false, _ => !IsPidTuningInProgress);
         TuneZoneCommand = new RelayCommand(p => _ = OnTuneZoneAsync(((PidZoneRow)p!).ZoneIndex), _ => !IsMainWorking && !IsPidTuningInProgress);
         TuneAllZonesCommand = new RelayCommand(_ => _ = OnTuneAllZonesAsync(), _ => !IsMainWorking && !IsPidTuningInProgress);
+        CancelAllZonesTuneCommand = new RelayCommand(_ => OnCancelAllZonesTune(), _ => IsPidTuningInProgress);
         CancelZoneTuneCommand = new RelayCommand(_ => HardwareCommunicationService.Instance.CancelZoneAutoTune());
         ToggleTempRunCommand = new RelayCommand(_ => OnToggleTempRun(), _ => !IsPidTuningInProgress);
         TogglePumpRunCommand = new RelayCommand(_ => OnTogglePumpRun());
@@ -820,6 +821,12 @@ public class AppState : ViewModelBase
     public double PidZoneB1Display => PidZoneSchedule.BoundaryB1;
     public double PidZoneB2Display => PidZoneSchedule.BoundaryB2;
 
+    // 사용자 요청 : 오토튜닝 중에는 Poll()이 통신을 쉬므로(구간 오토튜닝과 버스 경쟁 방지) DT 화면의
+    // 평소 실시간 표시가 멈춘다 - 대신 RunZoneAutoTuneAsync가 자신이 이미 쥐고 있는 통신으로 직접 읽어
+    // 이 텍스트를 채운다(CH1/CH2 온도, SV, RUN 여부, 가열 조작량%, 오토튜닝 상태).
+    private string _tuneDiagnosticsText = "";
+    public string TuneDiagnosticsText { get => _tuneDiagnosticsText; set => SetField(ref _tuneDiagnosticsText, value); }
+
     public ObservableCollection<PidZoneRow> PidZoneRows { get; } = new()
     {
         new PidZoneRow(0), new PidZoneRow(1), new PidZoneRow(2),
@@ -870,6 +877,7 @@ public class AppState : ViewModelBase
     public ICommand ClosePidZonesCommand { get; }
     public ICommand TuneZoneCommand { get; }
     public ICommand TuneAllZonesCommand { get; }
+    public ICommand CancelAllZonesTuneCommand { get; }
     public ICommand CancelZoneTuneCommand { get; }
     public ICommand ToggleTempRunCommand { get; }
     public ICommand TogglePumpRunCommand { get; }
@@ -1111,33 +1119,45 @@ public class AppState : ViewModelBase
         }
     }
 
+    // 사용자 요청 : "전체 구간 튜닝 실행" 도중 "전체취소"를 누르면 시퀀스 전체를 멈춘다 - 구간별 취소
+    // 버튼(CancelZoneTuneCommand, HardwareCommunicationService.CancelZoneAutoTune)은 그 구간만
+    // 멈추고 다음 구간으로 계속 진행하므로, 두 가지를 구분할 별도 플래그가 필요하다.
+    private static bool _cancelAllZonesRequested;
+
     // 사용자 요청 : 3개 구간을 순서대로(0→1→2) 전부 다시 튜닝한다 - 이미 튜닝완료(IsTuned=true)인
-    // 구간도 무시하지 않고 다시 돈다. 도중에 실패하면(취소 포함) 그 구간에서 멈추고 나머지 구간은
-    // 실행하지 않는다 - 취소 버튼은 HardwareCommunicationService.CancelZoneAutoTune()을 통해 "현재
-    // 실행 중인 구간"만 취소하므로, 그 결과(실패)를 그대로 전체 시퀀스 중단 신호로 쓴다.
+    // 구간도 무시하지 않고 다시 돈다. 한 구간이 실패하거나(구간별 취소 포함) 그 구간만 건너뛰고 다음
+    // 구간으로 계속 진행한다 - "전체취소"를 눌렀을 때만 시퀀스 자체를 멈춘다.
     private static async Task OnTuneAllZonesAsync()
     {
+        _cancelAllZonesRequested = false;
         Instance.IsPidTuningInProgress = true;
+        var results = new List<(int ZoneIndex, bool Success, string Message)>();
         try
         {
             for (int zoneIndex = 0; zoneIndex < Instance.PidZoneRows.Count; zoneIndex++)
             {
+                if (_cancelAllZonesRequested) break;
                 var (success, message) = await RunOneZoneTuneAsync(zoneIndex);
-                if (!success)
-                {
-                    Views.CustomMessageBox.Show(
-                        $"구간{zoneIndex + 1}에서 중단됨: {message}\n\n남은 구간은 실행하지 않습니다.",
-                        "전체 오토튜닝 중단", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
+                results.Add((zoneIndex, success, message));
             }
-            Views.CustomMessageBox.Show("3개 구간 모두 오토튜닝이 완료되었습니다.", "전체 오토튜닝 완료",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+
+            string summary = string.Join("\n", results.Select(r => $"구간{r.ZoneIndex + 1} : {(r.Success ? "완료" : "실패/취소")} - {r.Message}"));
+            string title = _cancelAllZonesRequested ? "전체 오토튜닝 취소됨" : "전체 오토튜닝 결과";
+            Views.CustomMessageBox.Show(summary, title, MessageBoxButton.OK,
+                results.Count > 0 && results.All(r => r.Success) ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
         finally
         {
             Instance.IsPidTuningInProgress = false;
         }
+    }
+
+    // 사용자 요청 : "전체실행" 옆의 "전체취소" - 지금 도는 구간도 즉시 멈추고, 다음 구간으로 넘어가지
+    // 않고 시퀀스 전체를 종료한다.
+    private static void OnCancelAllZonesTune()
+    {
+        _cancelAllZonesRequested = true;
+        HardwareCommunicationService.Instance.CancelZoneAutoTune();
     }
 
     // 한 구간의 오토튜닝을 실행하고(진행표시/새로고침/성공 시 저장까지) 결과를 돌려준다 - 메시지박스
