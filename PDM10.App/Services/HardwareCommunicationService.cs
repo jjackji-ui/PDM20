@@ -779,22 +779,37 @@ public class HardwareCommunicationService
             AppState.Instance.SetTemp = (int)Math.Round(repTemp);
             AppState.Instance.IsTempRunning = true;
 
+            // 사용자 보고(실기 진단) : 이 두 루프가 개별 통신 실패를 그대로 밖으로 던져서, RS-485 순간
+            // 오류 한 번(이 장비에서는 정상적으로 발생하는 것으로 보임 - 코드 전체가 재시도 구조인 이유)
+            // 만으로도 오토튜닝 전체가 "통신 오류"로 중단됐다. WorkEngine/OnToggleTempRun 등 다른 모든
+            // 유사 루프처럼, 개별 호출의 순간 오류는 삼키고 다음 반복에서 조용히 재시도한다(취소는
+            // 그대로 밖으로 전파되어야 하므로 별도로 구분한다).
             currentStep = "안전설정 확인";
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                await Task.Run(() => _tm22cb.EnsureSafeOutputConfig(), ct);
+                try { await Task.Run(() => _tm22cb.EnsureSafeOutputConfig(), ct); }
+                catch (OperationCanceledException) { throw; }
+                catch { /* 순간 통신 오류 - 다음 반복에서 재시도 */ }
                 await Task.Delay(300, ct);
-                bool ok = await Task.Run(() => _tm22cb.IsSafeOutputConfigOk(), ct);
+                bool ok;
+                try { ok = await Task.Run(() => _tm22cb.IsSafeOutputConfigOk(), ct); }
+                catch (OperationCanceledException) { throw; }
+                catch { ok = false; }
                 if (ok) break;
             }
             currentStep = "RUN 확인";
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                await Task.Run(() => _tm22cb.Run(), ct);
+                try { await Task.Run(() => _tm22cb.Run(), ct); }
+                catch (OperationCanceledException) { throw; }
+                catch { /* 순간 통신 오류 - 다음 반복에서 재시도 */ }
                 await Task.Delay(800, ct);
-                int runStopVal = await Task.Run(() => _tm22cb.ReadRunStop(), ct);
+                int runStopVal;
+                try { runStopVal = await Task.Run(() => _tm22cb.ReadRunStop(), ct); }
+                catch (OperationCanceledException) { throw; }
+                catch { continue; }
                 if (runStopVal == TM2_22CB.VAL_RUN) break;
             }
 
