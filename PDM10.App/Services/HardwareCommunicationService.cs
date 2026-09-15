@@ -38,6 +38,39 @@ public class HardwareCommunicationService
     private int _lastAppliedZoneIndex = -1;
     private CancellationTokenSource? _zoneAutoTuneCts;
 
+    // --- RS-485 이벤트 기반 조정(Reconciliation) : SetTemp/TempRun/TempStop/SetPump/PumpStop가
+    // 세팅하는 목표값과, Poll()이 500ms마다 채우는 실제값 캐시를 비교해 다르면 Poll() 안에서(백그라운드
+    // 스레드) 재전송한다. 목표값/캐시값은 호출자 스레드와 Poll()의 백그라운드 스레드 양쪽에서 건드리므로
+    // 락(_reconcileGate) 하나로 보호한다.
+    private readonly object _reconcileGate = new();
+
+    private int? _desiredSv;
+    private int? _desiredRunStop;                              // TM2_22CB.VAL_RUN / VAL_STOP
+    private (double MlPerMin, bool IsWet, bool Run)? _desiredPump;
+
+    private int? _actualSv;
+    private int? _actualRunStopRaw;
+    private (int OperatingType, int StopMv, int ManualReset)? _actualSafeConfig;
+
+    // 펌프는 읽기 레지스터가 없어 "마지막으로 예외 없이 전송 성공한 값"을 실제값으로 간주한다.
+    private (double MlPerMin, bool IsWet, bool Run)? _lastSentPump;
+
+    // 불일치 지속시간 추적(알람용) - 해소되면 null/false로 리셋.
+    private DateTime? _svMismatchSince;
+    private DateTime? _runStopMismatchSince;
+    private DateTime? _safeConfigMismatchSince;
+    private DateTime? _pumpMismatchSince;
+    private bool _svAlarmRaised, _runStopAlarmRaised, _safeConfigAlarmRaised, _pumpAlarmRaised;
+
+    private static readonly TimeSpan MismatchAlarmThreshold = TimeSpan.FromSeconds(30);
+
+    // 순수 판단 로직 - 유닛테스트 대상. HardwareCommunicationServiceTestHooks를 통해 테스트 프로젝트에 노출한다.
+    internal static bool SafeConfigOk((int OperatingType, int StopMv, int ManualReset)? c) =>
+        c is { } v && v.OperatingType == TM2_22CB.VAL_OPERATING_TYPE_HEATING && v.StopMv == 0 && v.ManualReset == 0;
+
+    internal static bool ShouldRaiseAlarm(DateTime? since, DateTime now, bool alarmRaised, TimeSpan threshold) =>
+        since is { } s && !alarmRaised && now - s > threshold;
+
     // ARIO(Modbus TCP)와 RS-485(TM2-22CB/DM420PR)는 물리적으로 분리된 통신 경로라 서로 독립적으로
     // 끊기고 붙을 수 있다. 한쪽이 안 되어도 다른 쪽 실시간 값(예: lb_dtTemp)은 계속 갱신되어야 한다.
     public bool IsArioConnected
@@ -244,6 +277,8 @@ public class HardwareCommunicationService
             Exception? presentTempCh2Ex = null;
             Exception? heatingOnEx = null;
             Exception? deviceSvEx = null;
+            (int OperatingType, int StopMv, int ManualReset)? safeConfigRaw = null;
+            Exception? safeConfigEx = null;
 
             await Task.Run(() =>
             {
@@ -274,6 +309,8 @@ public class HardwareCommunicationService
                     catch (Exception ex) { heatingOnEx = ex; }
                     try { deviceSv = _tm22cb.ReadCurrentSv(); } // 사용자 요청 : IO 모니터 SV(설정)를 실제 장치값으로 표시
                     catch (Exception ex) { deviceSvEx = ex; }
+                    try { safeConfigRaw = _tm22cb.ReadSafeOutputConfig(); }
+                    catch (Exception ex) { safeConfigEx = ex; }
                 }
                 else if (tryReconnectRs485)
                 {
@@ -336,6 +373,14 @@ public class HardwareCommunicationService
                 }
                 if (heatingOnEx == null && heatingOn is { } on) { AppState.Instance.IsCh1Running = on; anySuccess = true; }
                 if (deviceSvEx == null && deviceSv is { } sv) { AppState.Instance.DeviceSv = sv; anySuccess = true; }
+                if (safeConfigEx == null && safeConfigRaw is { } sc) anySuccess = true;
+
+                lock (_reconcileGate)
+                {
+                    _actualRunStopRaw = null; // Step 3(Task 3)에서 heatingOnRaw를 읽는 코드와 함께 채워진다 - 지금은 자리만 잡아둔다.
+                    if (deviceSvEx == null) _actualSv = deviceSv;
+                    if (safeConfigEx == null) _actualSafeConfig = safeConfigRaw;
+                }
 
                 if (anySuccess) _rs485ConsecutiveFailures = 0;
                 else OnRs485PollFailure();
