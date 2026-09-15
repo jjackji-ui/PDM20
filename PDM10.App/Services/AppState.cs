@@ -1179,8 +1179,14 @@ public class AppState : ViewModelBase
         HardwareCommunicationService.Instance.CancelZoneAutoTune();
     }
 
-    // 한 구간의 오토튜닝을 실행하고(진행표시/새로고침/성공 시 저장까지) 결과를 돌려준다 - 메시지박스
+    // 한 구간의 오토튜닝을 실행하고(진행표시/새로고침/저장까지) 결과를 돌려준다 - 메시지박스
     // 표시는 호출부(단일 실행/전체 실행)가 각자의 문구로 담당한다.
+    // 사용자 보고 : "전체 구간 튜닝 실행"에서 1~3구간이 성공하고 4구간에서 실패했는데 앞선 3개가
+    // 저장 안 됐다 - 성공했을 때만 저장하던 걸 매 구간 시도마다(성공/실패 관계없이) 저장하도록 바꾼다.
+    // 실패한 구간은 RunZoneAutoTuneAsync가 그 구간의 PidZoneSchedule.Zones[zoneIndex]를 건드리지
+    // 않으므로(성공 시에만 IsTuned/P/I/D를 갱신) 여기서 저장해도 실패한 구간은 자동으로 기존(이전)
+    // 값 그대로 저장된다 - 이렇게 하면 배치 중간에 어느 구간에서 멈추더라도 그때까지 성공한 구간은
+    // 반드시 파일에 반영된다.
     private static async Task<(bool Success, string Message)> RunOneZoneTuneAsync(int zoneIndex)
     {
         Instance.PidZoneRows[zoneIndex].IsTuningInProgress = true;
@@ -1189,7 +1195,7 @@ public class AppState : ViewModelBase
         {
             var (success, message) = await HardwareCommunicationService.Instance.RunZoneAutoTuneAsync(zoneIndex, progress);
             RefreshPidZoneRows();
-            if (success) PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
+            PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
             return (success, message);
         }
         finally
