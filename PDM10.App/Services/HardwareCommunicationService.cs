@@ -332,12 +332,13 @@ public class HardwareCommunicationService
                 if (pollRs485)
                 {
                     int? desiredSv; int? desiredRunStop; (double MlPerMin, bool IsWet, bool Run)? desiredPump;
-                    lock (_reconcileGate) { desiredSv = _desiredSv; desiredRunStop = _desiredRunStop; desiredPump = _desiredPump; }
+                    (double MlPerMin, bool IsWet, bool Run)? lastSentPump;
+                    lock (_reconcileGate) { desiredSv = _desiredSv; desiredRunStop = _desiredRunStop; desiredPump = _desiredPump; lastSentPump = _lastSentPump; }
 
                     if (desiredSv is { } dsv && deviceSvEx == null && deviceSv != dsv) TryWriteSv(dsv);
                     if (desiredRunStop is { } drs && heatingOnEx == null && heatingOnRaw != drs) TryWriteRunStop(drs);
                     if (safeConfigEx == null && !SafeConfigOk(safeConfigRaw)) TryWriteSafeConfig();
-                    if (desiredPump is { } dp && _lastSentPump != dp) TryWritePump(dp);
+                    if (desiredPump is { } dp && lastSentPump != dp) TryWritePump(dp);
                 }
             });
 
