@@ -85,6 +85,7 @@ public class AppState : ViewModelBase
         // 유일한 장치이므로, 튜닝이 끝나기 전에는 닫을 수 없게 한다.
         ClosePidZonesCommand = new RelayCommand(_ => PidZonesVisible = false, _ => !IsPidTuningInProgress);
         TuneZoneCommand = new RelayCommand(p => _ = OnTuneZoneAsync(((PidZoneRow)p!).ZoneIndex), _ => !IsMainWorking && !IsPidTuningInProgress);
+        TuneAllZonesCommand = new RelayCommand(_ => _ = OnTuneAllZonesAsync(), _ => !IsMainWorking && !IsPidTuningInProgress);
         CancelZoneTuneCommand = new RelayCommand(_ => HardwareCommunicationService.Instance.CancelZoneAutoTune());
         ToggleTempRunCommand = new RelayCommand(_ => OnToggleTempRun(), _ => !IsPidTuningInProgress);
         TogglePumpRunCommand = new RelayCommand(_ => OnTogglePumpRun());
@@ -868,6 +869,7 @@ public class AppState : ViewModelBase
     public ICommand OpenPidZonesCommand { get; }
     public ICommand ClosePidZonesCommand { get; }
     public ICommand TuneZoneCommand { get; }
+    public ICommand TuneAllZonesCommand { get; }
     public ICommand CancelZoneTuneCommand { get; }
     public ICommand ToggleTempRunCommand { get; }
     public ICommand TogglePumpRunCommand { get; }
@@ -1094,24 +1096,66 @@ public class AppState : ViewModelBase
     private static async Task OnTuneZoneAsync(int zoneIndex)
     {
         Instance.IsPidTuningInProgress = true;
-        Instance.PidZoneRows[zoneIndex].IsTuningInProgress = true;
-        var progress = new Progress<string>(msg => Instance.PidZoneRows[zoneIndex].StatusText = msg);
-
         // 사용자 요청(전체 브랜치 리뷰 반영) : 아래에서 뭔가 예외를 던지면(예: CustomMessageBox.Show
         // 자체가 실패) IsPidTuningInProgress가 true로 영구히 남아 Work Start가 계속 막힐 수 있다 -
         // try/finally로 반드시 풀리게 한다.
         try
         {
-            var (success, message) = await HardwareCommunicationService.Instance.RunZoneAutoTuneAsync(zoneIndex, progress);
-            RefreshPidZoneRows();
-            if (success) PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
+            var (success, message) = await RunOneZoneTuneAsync(zoneIndex);
             Views.CustomMessageBox.Show(message, success ? "오토튜닝 완료" : "오토튜닝 중단",
                 MessageBoxButton.OK, success ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
         finally
         {
-            Instance.PidZoneRows[zoneIndex].IsTuningInProgress = false;
             Instance.IsPidTuningInProgress = false;
+        }
+    }
+
+    // 사용자 요청 : 3개 구간을 순서대로(0→1→2) 전부 다시 튜닝한다 - 이미 튜닝완료(IsTuned=true)인
+    // 구간도 무시하지 않고 다시 돈다. 도중에 실패하면(취소 포함) 그 구간에서 멈추고 나머지 구간은
+    // 실행하지 않는다 - 취소 버튼은 HardwareCommunicationService.CancelZoneAutoTune()을 통해 "현재
+    // 실행 중인 구간"만 취소하므로, 그 결과(실패)를 그대로 전체 시퀀스 중단 신호로 쓴다.
+    private static async Task OnTuneAllZonesAsync()
+    {
+        Instance.IsPidTuningInProgress = true;
+        try
+        {
+            for (int zoneIndex = 0; zoneIndex < Instance.PidZoneRows.Count; zoneIndex++)
+            {
+                var (success, message) = await RunOneZoneTuneAsync(zoneIndex);
+                if (!success)
+                {
+                    Views.CustomMessageBox.Show(
+                        $"구간{zoneIndex + 1}에서 중단됨: {message}\n\n남은 구간은 실행하지 않습니다.",
+                        "전체 오토튜닝 중단", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+            }
+            Views.CustomMessageBox.Show("3개 구간 모두 오토튜닝이 완료되었습니다.", "전체 오토튜닝 완료",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        finally
+        {
+            Instance.IsPidTuningInProgress = false;
+        }
+    }
+
+    // 한 구간의 오토튜닝을 실행하고(진행표시/새로고침/성공 시 저장까지) 결과를 돌려준다 - 메시지박스
+    // 표시는 호출부(단일 실행/전체 실행)가 각자의 문구로 담당한다.
+    private static async Task<(bool Success, string Message)> RunOneZoneTuneAsync(int zoneIndex)
+    {
+        Instance.PidZoneRows[zoneIndex].IsTuningInProgress = true;
+        var progress = new Progress<string>(msg => Instance.PidZoneRows[zoneIndex].StatusText = msg);
+        try
+        {
+            var (success, message) = await HardwareCommunicationService.Instance.RunZoneAutoTuneAsync(zoneIndex, progress);
+            RefreshPidZoneRows();
+            if (success) PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
+            return (success, message);
+        }
+        finally
+        {
+            Instance.PidZoneRows[zoneIndex].IsTuningInProgress = false;
         }
     }
 

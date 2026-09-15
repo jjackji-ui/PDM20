@@ -663,6 +663,10 @@
                         <Button Width="90" Height="28" Content="{Binding PidZoneB2Display}"
                                 Background="White" BorderBrush="#999999" Command="{Binding OpenKeypadCommand}" CommandParameter="PidZoneB2"/>
                     </StackPanel>
+                    <!-- 사용자 요청 : 3구간을 순서대로(이미 튜닝완료된 구간도 포함) 한 번에 다시 튜닝한다. -->
+                    <Button DockPanel.Dock="Top" Content="전체 구간 튜닝 실행(다시 실행)" Height="34" Margin="0,0,0,14"
+                            Background="#2FAE60" Foreground="White" BorderThickness="0"
+                            Command="{Binding TuneAllZonesCommand}"/>
                     <ItemsControl ItemsSource="{Binding PidZoneRows}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
