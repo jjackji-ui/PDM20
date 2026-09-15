@@ -790,6 +790,18 @@ public class HardwareCommunicationService
             catch { /* 복구 실패는 무시 - 다음 SetTemp가 어차피 _lastAppliedZoneIndex=-1로 재확인한다 */ }
         }
 
+        // 사용자 보고 : 오토튜닝이 실패/취소/타임아웃으로 끝났는데 DT 화면에 가보니 히터가 계속 켜져
+        // 있었다 - 성공 이외의 모든 종료 경로에서 반드시 호출해 히터를 끈다. TempStop()은 desired
+        // state(_desiredRunStop)도 함께 STOP으로 맞춰두므로, 이후 Poll()이 재개돼도 다시 RUN으로
+        // 되돌리지 않는다. 취소된 ct는 넘기지 않는다(이미 취소된 토큰으로 Task.Run을 걸면 실행 자체가
+        // 안 된다) - TempStop 내부(TryWriteRunStop)가 이미 자체 예외를 삼키므로 여기선 추가 try/catch가
+        // 필요 없다.
+        async Task StopHeaterAsync()
+        {
+            await Task.Run(TempStop);
+            AppState.Instance.IsTempRunning = false;
+        }
+
         // 사용자 보고(실기 진단) : 어느 단계에서 실패했는지 알아야 원인을 좁힐 수 있다 - 각 단계 진입
         // 직전에 갱신해두고, 실패 시(catch) 메시지에 그대로 포함한다(임시 진단용).
         string currentStep = "SV 설정";
@@ -809,6 +821,14 @@ public class HardwareCommunicationService
             // 만으로도 오토튜닝 전체가 "통신 오류"로 중단됐다. WorkEngine/OnToggleTempRun 등 다른 모든
             // 유사 루프처럼, 개별 호출의 순간 오류는 삼키고 다음 반복에서 조용히 재시도한다(취소는
             // 그대로 밖으로 전파되어야 하므로 별도로 구분한다).
+            // 사용자 보고(실시간 진단 표시줄이 비어 보임) : 안전설정/RUN 확인 단계에서 오래 머무르면
+            // 표시줄이 계속 비어 있었다 - 이 단계에 들어서자마자 한 번 갱신해 튜닝 시작 직후 값을 보여준다.
+            // 사용자 보고(전체 구간 튜닝 실패 - TimeoutException) : 처음에는 이 루프들의 반복마다(300ms/
+            // 800ms 주기로) 갱신을 걸었더니 CH1/CH2/SV/RUN/가열출력을 읽는 통신 4건이 매 반복 추가되어
+            // RS-485 버스가 밀렸고, 바로 다음 "PID 스냅샷 읽기" 단계가 타임아웃으로 실패했다 - 루프
+            // 반복마다가 아니라 각 단계 진입 시 한 번만 갱신한다.
+            await Task.Run(() => UpdateTuneDiagnostics(0), ct);
+
             currentStep = "안전설정 확인";
             while (true)
             {
@@ -821,10 +841,6 @@ public class HardwareCommunicationService
                 try { ok = await Task.Run(() => _tm22cb.IsSafeOutputConfigOk(), ct); }
                 catch (OperationCanceledException) { throw; }
                 catch { ok = false; }
-                // 사용자 보고(실시간 진단 표시줄이 비어 보임) : 기존에는 RUN 확인까지 끝난 뒤에야
-                // 진단 표시줄을 채워서, 안전설정/RUN 확인 단계에서 오래 머무르면 표시줄이 계속 비어
-                // 있었다 - 각 확인 루프 반복마다도 갱신해 튜닝 시작 전부터 CH1/CH2 등이 바로 보이게 한다.
-                await Task.Run(() => UpdateTuneDiagnostics(0), ct);
                 if (ok) break;
             }
             currentStep = "RUN 확인";
@@ -839,7 +855,6 @@ public class HardwareCommunicationService
                 try { runStopVal = await Task.Run(() => _tm22cb.ReadRunStop(), ct); }
                 catch (OperationCanceledException) { throw; }
                 catch { continue; }
-                await Task.Run(() => UpdateTuneDiagnostics(0), ct);
                 if (runStopVal == TM2_22CB.VAL_RUN) break;
             }
 
@@ -871,6 +886,7 @@ public class HardwareCommunicationService
             {
                 try { await Task.Run(() => _tm22cb.StopAutoTuning(), ct); } catch { /* 시작 자체가 안 됐다면 무해 */ }
                 await RestorePreTunePidAsync();
+                await StopHeaterAsync();
                 return (false, "오토튜닝이 시작되지 않았습니다.");
             }
 
@@ -905,12 +921,14 @@ public class HardwareCommunicationService
 
             await Task.Run(() => _tm22cb.StopAutoTuning(), ct);
             await RestorePreTunePidAsync();
+            await StopHeaterAsync();
             return (false, "오토튜닝이 60분 내에 끝나지 않아 중단했습니다.");
         }
         catch (OperationCanceledException)
         {
             try { await Task.Run(() => _tm22cb.StopAutoTuning()); } catch { /* 취소 처리 중 순간 통신 오류는 무시 - 사용자가 다시 시도 가능 */ }
             await RestorePreTunePidAsync();
+            await StopHeaterAsync();
             return (false, "사용자가 취소했습니다.");
         }
         catch (Exception ex)
@@ -921,6 +939,7 @@ public class HardwareCommunicationService
             // 같은 방식으로 실제 예외 종류/메시지를 그대로 보여준다(임시 진단용 - 원인 파악되면 되돌려도 됨).
             OnRs485PollFailure();
             await RestorePreTunePidAsync();
+            await StopHeaterAsync();
             return (false, $"통신 오류로 오토튜닝이 중단되었습니다. [{currentStep} 단계] (예외 발생 : {ex.GetType().Name} - {ex.Message})");
         }
         finally
@@ -935,6 +954,11 @@ public class HardwareCommunicationService
     // 쥐고 있는 통신으로 직접 CH1/CH2 온도·SV·RUN 여부·가열 조작량·오토튜닝 상태를 읽어 보여준다. 이
     // 메서드 자체도 블로킹 RS-485 읽기라 반드시 Task.Run 델리게이트 안에서만 호출한다. 실패해도(순간
     // 통신 오류) 튜닝 자체를 막지 않도록 예외를 여기서 삼킨다 - 다음 주기에 다시 시도된다.
+    // 사용자 보고(실기 진단 : 온도가 실제로 오르는데 표시줄이 멈춰있음) : 이 메서드가 Task.Run 델리게이트
+    // "안에서" AppState.Instance.TuneDiagnosticsText를 직접 썼더니, WPF 바인딩이 UI 스레드가 아닌
+    // 곳에서의 갱신을 거부하며 던지는 예외가 바로 위 try/catch에 조용히 삼켜져 텍스트가 절대 안 바뀌었다 -
+    // RS-485 읽기는 그대로 이 스레드에서 하되, 프로퍼티 대입만 UI 스레드로 넘긴다
+    // (OnOpenTm22cbParams의 Application.Current.Dispatcher.BeginInvoke와 같은 패턴).
     private void UpdateTuneDiagnostics(ushort autoTuningExecute)
     {
         try
@@ -943,8 +967,9 @@ public class HardwareCommunicationService
             int sv = _tm22cb.ReadCurrentSv();
             int runStop = _tm22cb.ReadRunStop();
             int heatingMv = _tm22cb.ReadHeatingMv();
-            AppState.Instance.TuneDiagnosticsText =
+            string text =
                 $"CH1 {ch1:0.0}℃  |  CH2 {ch2:0.0}℃  |  SV {sv}℃  |  RUN {(runStop == TM2_22CB.VAL_RUN ? "ON" : "OFF")}  |  가열출력 {heatingMv}%  |  오토튜닝 {(autoTuningExecute == 1 ? "진행중" : "대기")}";
+            _timer.Dispatcher.BeginInvoke(() => AppState.Instance.TuneDiagnosticsText = text);
         }
         catch { /* 진단 표시 실패는 튜닝 자체에 영향 주지 않는다 */ }
     }
