@@ -985,16 +985,12 @@ public class AppState : ViewModelBase
     private static void CommitTempSvAsync(int targetTemp)
     {
         int myGeneration = Interlocked.Increment(ref _tempCommitGeneration);
-        Task.Run(() =>
+        var hw = HardwareCommunicationService.Instance;
+        hw.SetTemp(targetTemp); // 목표 세팅 + 1회 시도. 이후 반영은 Poll()이 백그라운드에서 조정.
+        _ = Task.Run(async () =>
         {
-            var hw = HardwareCommunicationService.Instance;
-            while (myGeneration == _tempCommitGeneration)
-            {
-                hw.SetTemp(targetTemp);
-                Thread.Sleep(800); // 장치 반영/응답 대기.
-                if (myGeneration != _tempCommitGeneration) return; // 그 사이 더 최신 요청이 들어옴 - 이 루프는 폐기.
-                if (hw.TryReadCurrentSv(out int actualSv) && actualSv == targetTemp) return;
-            }
+            while (myGeneration == _tempCommitGeneration && !hw.IsSvApplied(targetTemp))
+                await Task.Delay(300);
         });
     }
 
@@ -1350,34 +1346,25 @@ public class AppState : ViewModelBase
         IsTempRunning = !IsTempRunning;
         bool run = IsTempRunning;
         int myGeneration = Interlocked.Increment(ref _tempRunCommitGeneration);
-        Task.Run(() =>
+        var hw = HardwareCommunicationService.Instance;
+        if (run)
         {
-            var hw = HardwareCommunicationService.Instance;
+            // 사용자 보고 : 키패드로 SV를 바꿔도 장치에는 반영 안 되고 이전 값이 남아있는 사례 - ON을
+            // 누르는 시점에 현재 SV를 한 번 더 재전송해 이 유실을 자연스럽게 복구한다.
+            hw.SetTemp(SetTemp);
+        }
+        int targetVal = run ? TM2_22CB.VAL_RUN : TM2_22CB.VAL_STOP;
+        if (run) hw.TempRun(); else hw.TempStop();
+        _ = Task.Run(async () =>
+        {
             if (run)
             {
-                // 사용자 보고 : 키패드로 SV를 바꿔도 장치에는 반영 안 되고 이전 값이 남아있는 사례 - ON을
-                // 누르는 시점에 현재 SV를 한 번 더 재전송해 이 유실을 자연스럽게 복구한다.
-                hw.SetTemp(SetTemp);
-                // 사용자 보고 : "토글은 ON인데 Fan/히터 출력이 안 켜짐" - RUN 명령 자체는 반영됐지만
-                // EnsureTempSafeOutputConfig의 레지스터 3개(Operating Type/Stop MV/Manual Reset) 중 하나가
-                // RS-485 순간 오류로 유실되면 RUN 상태에서도 실제 출력이 0%로 막힐 수 있었다 - 실제로
-                // 반영됐는지 다시 읽어 확인하고, 반영될 때까지 재시도한다(SV/RUN과 동일한 방식).
-                while (myGeneration == _tempRunCommitGeneration)
-                {
-                    hw.EnsureTempSafeOutputConfig();
-                    Thread.Sleep(300);
-                    if (myGeneration != _tempRunCommitGeneration) return;
-                    if (hw.TryVerifySafeOutputConfig(out bool ok) && ok) break;
-                }
+                while (myGeneration == _tempRunCommitGeneration && !hw.IsSafeConfigApplied())
+                    await Task.Delay(300);
+                if (myGeneration != _tempRunCommitGeneration) return;
             }
-            int targetVal = run ? TM2_22CB.VAL_RUN : TM2_22CB.VAL_STOP;
-            while (myGeneration == _tempRunCommitGeneration)
-            {
-                if (run) hw.TempRun(); else hw.TempStop();
-                Thread.Sleep(800);
-                if (myGeneration != _tempRunCommitGeneration) return; // 그 사이 다시 토글됨 - 이 루프는 폐기.
-                if (hw.TryReadCurrentRunStop(out int actual) && actual == targetVal) return;
-            }
+            while (myGeneration == _tempRunCommitGeneration && !hw.IsRunStopApplied(targetVal))
+                await Task.Delay(300);
         });
     }
 
