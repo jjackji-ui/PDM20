@@ -45,26 +45,32 @@ public class Rs485Bus : IDisposable
         _port = null;
     }
 
+    // 사용자 보고 : 한동안(온도 상승/튜닝 진행까지) 정상 통신하다가, 그 이후로는 매 요청이 똑같은
+    // 단계에서 계속 실패했다 - RS-485 순간 오류(타임아웃 등) 한 번으로 응답이 늦게 도착하면, 그 남은
+    // 바이트가 시리얼 포트 입력 버퍼에 그대로 남아 있다가 "다음" 요청의 응답과 섞여 프레임이 어긋나고,
+    // 그 뒤로는 모든 요청이 계속 어긋난 채로 실패하는 전형적인 Modbus RTU 문제다(한 번 어긋나면 재시도로도
+    // 회복이 안 됨 - 포트를 닫았다 열기 전까지는). 매 요청 전에 입력 버퍼를 비워, 직전 요청에서 남은
+    // 찌꺼기가 다음 요청의 응답 해석에 섞여 들어가지 않게 한다.
     public ushort[] ReadHoldingRegisters(byte slaveId, ushort startAddress, ushort count)
     {
-        lock (_gate) return Master.ReadHoldingRegisters(slaveId, startAddress, count);
+        lock (_gate) { _port?.DiscardInBuffer(); return Master.ReadHoldingRegisters(slaveId, startAddress, count); }
     }
 
     // Function 02 (Read Discrete Inputs) - Holding/Input Register 주소 공간과 별개. TM2-22CB의 CH1 LED(OUT)
     // 등 실제 출력 ON/OFF 상태를 읽는 데 쓴다(ref/MWA-TMC1-V2.2-KO_W.pdf 3.2절).
     public bool[] ReadInputStatus(byte slaveId, ushort startAddress, ushort count)
     {
-        lock (_gate) return Master.ReadInputs(slaveId, startAddress, count);
+        lock (_gate) { _port?.DiscardInBuffer(); return Master.ReadInputs(slaveId, startAddress, count); }
     }
 
     public ushort[] ReadInputRegisters(byte slaveId, ushort startAddress, ushort count)
     {
-        lock (_gate) return Master.ReadInputRegisters(slaveId, startAddress, count);
+        lock (_gate) { _port?.DiscardInBuffer(); return Master.ReadInputRegisters(slaveId, startAddress, count); }
     }
 
     public void WriteSingleRegister(byte slaveId, ushort address, ushort value)
     {
-        lock (_gate) Master.WriteSingleRegister(slaveId, address, value);
+        lock (_gate) { _port?.DiscardInBuffer(); Master.WriteSingleRegister(slaveId, address, value); }
     }
 
     private IModbusSerialMaster Master => _master ?? throw new InvalidOperationException("RS-485 포트 미연결 상태입니다.");
