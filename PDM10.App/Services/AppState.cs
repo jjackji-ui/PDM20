@@ -985,10 +985,13 @@ public class AppState : ViewModelBase
     private static void CommitTempSvAsync(int targetTemp)
     {
         int myGeneration = Interlocked.Increment(ref _tempCommitGeneration);
-        var hw = HardwareCommunicationService.Instance;
-        hw.SetTemp(targetTemp); // 목표 세팅 + 1회 시도. 이후 반영은 Poll()이 백그라운드에서 조정.
+        // 사용자 요청(리뷰 반영) : hw.SetTemp 자체가 최대 1초짜리 블로킹 RS-485 쓰기라 UI 스레드(키패드
+        // Enter 핸들러)에서 직접 부르면 화면이 멈춘다 - Poll()/RunZoneAutoTuneAsync와 동일하게 이 쓰기도
+        // 반드시 백그라운드 스레드(Task.Run 델리게이트 안)에서 수행한다.
         _ = Task.Run(async () =>
         {
+            var hw = HardwareCommunicationService.Instance;
+            hw.SetTemp(targetTemp); // 목표 세팅 + 1회 시도. 이후 반영은 Poll()이 백그라운드에서 조정.
             while (myGeneration == _tempCommitGeneration && !hw.IsSvApplied(targetTemp))
                 await Task.Delay(300);
         });
@@ -1346,17 +1349,20 @@ public class AppState : ViewModelBase
         IsTempRunning = !IsTempRunning;
         bool run = IsTempRunning;
         int myGeneration = Interlocked.Increment(ref _tempRunCommitGeneration);
-        var hw = HardwareCommunicationService.Instance;
-        if (run)
-        {
-            // 사용자 보고 : 키패드로 SV를 바꿔도 장치에는 반영 안 되고 이전 값이 남아있는 사례 - ON을
-            // 누르는 시점에 현재 SV를 한 번 더 재전송해 이 유실을 자연스럽게 복구한다.
-            hw.SetTemp(SetTemp);
-        }
-        int targetVal = run ? TM2_22CB.VAL_RUN : TM2_22CB.VAL_STOP;
-        if (run) hw.TempRun(); else hw.TempStop();
+        // 사용자 요청(리뷰 반영) : hw.SetTemp/TempRun/TempStop 자체가 블로킹 RS-485 쓰기라 UI 스레드(토글
+        // 버튼 클릭 핸들러)에서 직접 부르면 화면이 멈춘다 - Poll()/RunZoneAutoTuneAsync와 동일하게 전부
+        // 백그라운드 스레드(Task.Run 델리게이트 안)에서 수행한다.
         _ = Task.Run(async () =>
         {
+            var hw = HardwareCommunicationService.Instance;
+            if (run)
+            {
+                // 사용자 보고 : 키패드로 SV를 바꿔도 장치에는 반영 안 되고 이전 값이 남아있는 사례 - ON을
+                // 누르는 시점에 현재 SV를 한 번 더 재전송해 이 유실을 자연스럽게 복구한다.
+                hw.SetTemp(SetTemp);
+            }
+            int targetVal = run ? TM2_22CB.VAL_RUN : TM2_22CB.VAL_STOP;
+            if (run) hw.TempRun(); else hw.TempStop();
             if (run)
             {
                 while (myGeneration == _tempRunCommitGeneration && !hw.IsSafeConfigApplied())
