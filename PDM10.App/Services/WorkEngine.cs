@@ -328,21 +328,12 @@ public class WorkEngine
                 // (Operating Type/Stop MV/Manual Reset)도 SetTemp/TempRun과 같은 RS-485 단발성 쓰기라 유실될
                 // 수 있다 - 실제로 반영됐는지 다시 읽어 확인하고, 반영될 때까지 재시도한다(레시피가 몇 시간
                 // 걸릴 수 있는데 이 설정이 안 먹으면 그동안 히터가 전혀 안 켜질 수 있어 안전상 중요하다).
-                while (true)
-                {
-                    hw.EnsureTempSafeOutputConfig();
-                    await Task.Delay(300, ct);
-                    if (hw.TryVerifySafeOutputConfig(out bool ok) && ok) break;
-                }
-                // 사용자 보고("Main에서 측정 시작했는데 온도가 안 오르고 DT Fan도 OFF로 남음") : TempRun도
-                // 위와 같은 단발성 쓰기라 유실될 수 있다 - RUN 상태가 실제로 반영됐는지 다시 읽어 확인하고,
-                // 반영될 때까지 재시도한다(DT 화면 OnToggleTempRun과 동일한 패턴).
-                while (true)
-                {
-                    hw.TempRun();
-                    await Task.Delay(800, ct);
-                    if (hw.TryReadCurrentRunStop(out int runStopVal) && runStopVal == TM2_22CB.VAL_RUN) break;
-                }
+                // 사용자 요청(RS-485 이벤트 기반 재설계) : 안전설정/RUN 반영 확인은 더 이상 이 자리에서
+                // 직접 통신하며 기다리지 않는다 - HardwareCommunicationService.Poll()이 백그라운드에서
+                // 계속 조정하고, 여기서는 캐시값이 목표와 같아질 때까지 가볍게 기다리기만 한다.
+                hw.TempRun(); // 목표(RUN)를 세팅 - 이미 위 hw.SetTemp(block.Temperature)로 SV도 세팅됨.
+                await hw.WaitUntilAppliedAsync(() => hw.IsSafeConfigApplied(), ct);
+                await hw.WaitUntilAppliedAsync(() => hw.IsRunStopApplied(TM2_22CB.VAL_RUN), ct);
                 // 사용자 요청 : 온도 도달 판정은 1초 간격으로(EMG 등 안전조건은 내부적으로 여전히 500ms).
                 // 사용자 보고 : EnsureTempSafeOutputConfig(레지스터 3개 추가 쓰기)를 resend(10초 간격)에도
                 // 넣으면 매번 통신 지연이 생긴다 - 블록 시작 시 1회만 강제하고, resend는 기존처럼 SetTemp/
