@@ -161,16 +161,18 @@ public async Task WaitUntilAppliedAsync(Func<bool> isApplied, CancellationToken 
 }
 ```
 
-5개 호출부 교체 예 (`App.xaml.cs` OnStartup):
+4개 호출부는 값이 실제로 반영될 때까지 **블로킹 대기**가 필요해서 `WaitUntilAppliedAsync`로 교체한다: `WorkEngine.cs`(레시피 블록 시작, `ct` 있음 - 온도/RUN이 실제로 반영된 뒤에야 압력 채우기 등 다음 단계로 넘어가야 하므로 대기가 맞다), `AppState.CommitTempSvAsync`(`IsSvApplied`, generation 취소 로직 유지), `AppState.OnToggleTempRun`(`IsSafeConfigApplied`+`IsRunStopApplied`, generation 유지).
+
+**`App.xaml.cs` 시작 시퀀스는 다르다 - 사용자 요청(오늘 실사용 중 재확인) : 시작 화면은 값이 실제로 반영될 때까지 기다리면 안 된다.** RS-485 연결(`TryConnectAsync`, 포트 열기+프로브 읽기 성공)까지만 확인하고, SV=30/STOP 반영 자체는 목표값만 세팅해서 이벤트를 걸어두고 곧장 다음 단계(메인 화면 표시)로 넘어간다 - 실제 반영은 이후 `Poll()`이 백그라운드에서 계속 조정한다(30초 넘게 안 맞으면 위에서 정의한 알람이 뜨지만, 그동안 화면은 막혀있지 않는다):
 
 ```csharp
-hw.SetTemp(30);
-hw.TempStop();
-await hw.WaitUntilAppliedAsync(() => hw.IsSafeConfigApplied(), CancellationToken.None); // 시작 시퀀스는 취소 없음(기존과 동일)
-await hw.WaitUntilAppliedAsync(() => hw.IsRunStopApplied(TM2_22CB.VAL_STOP), CancellationToken.None);
+hw.SetTemp(30);   // 목표값만 세팅 + 1회 시도. 대기하지 않는다.
+hw.TempStop();    // 마찬가지.
+hw.PumpStop();
+// WaitUntilAppliedAsync를 호출하지 않는다 - 여기서 더 이상 아무것도 기다리지 않고 바로 다음 단계로 진행.
 ```
 
-`WorkEngine.cs`(블록 시작, `ct` 있음), `AppState.CommitTempSvAsync`(`IsSvApplied`, generation 취소 로직은 유지), `AppState.OnToggleTempRun`(`IsSafeConfigApplied`+`IsRunStopApplied`, generation 유지)도 각자의 취소 방식을 유지한 채 통신 부분만 이 헬퍼로 교체한다.
+이렇게 하면 "TM-22CB가 응답은 하는데 설정이 안 맞아서(예: 통신쓰기 DISABLE) 영원히 대기"하던 오늘 겪은 문제가 시작 화면에서는 아예 발생할 수 없다 - 최악의 경우에도 앱은 정상적으로 뜨고, 화면 어딘가(StatusText)에 "안전설정 반영 지연" 알람만 보이는 상태가 된다.
 
 `TryReadCurrentSv`/`TryVerifySafeOutputConfig`/`TryReadCurrentRunStop`(옛 자체-재확인용 메서드)는 이 5곳 외 다른 사용처가 없음을 확인했으므로 교체 후 삭제한다.
 
