@@ -111,6 +111,17 @@ public class Tm22cbClient(Rs485Bus bus)
         return opType == TM2_22CB.VAL_OPERATING_TYPE_HEATING && stopMv == 0 && manualReset == 0;
     }
 
+    // 사용자 요청(RS-485 이벤트 기반 재설계) : Poll()이 500ms마다 이 3개 레지스터를 읽어 캐시해두고
+    // 목표(항상 Heating/0/0)와 비교한다. IsSafeOutputConfigOk()는 그 비교까지 한 번에 하는 bool을
+    // 돌려주지만(RunZoneAutoTuneAsync가 여전히 사용), Poll() 쪽은 3개 실제값을 그대로 캐시해뒀다가
+    // HardwareCommunicationService.IsSafeConfigApplied()에서 비교하므로 원시값 자체가 필요하다.
+    public (int OperatingType, int StopMv, int ManualReset) ReadSafeOutputConfig()
+    {
+        var opType = bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_OPERATING_TYPE, 1)[0];
+        var stopMv = bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_STOP_MV, 1)[0];
+        var manualReset = bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_MANUAL_RESET, 1)[0];
+        return (opType, stopMv, manualReset);
+    }
 
     private ushort[]? TryReadHolding(byte addr, ushort start, ushort count)
     {
