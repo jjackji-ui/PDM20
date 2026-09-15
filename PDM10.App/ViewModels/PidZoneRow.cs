@@ -31,10 +31,9 @@ public class PidZoneRow(int zoneIndex) : ViewModelBase
     public Visibility TuneButtonVisibility => IsTuningInProgress ? Visibility.Collapsed : Visibility.Visible;
     public Visibility CancelButtonVisibility => IsTuningInProgress ? Visibility.Visible : Visibility.Collapsed;
 
-    public void RefreshFrom(PidZoneEntry entry, double boundaryB1, double boundaryB2)
+    public void RefreshFrom(PidZoneEntry entry)
     {
-        double low = ZoneIndex switch { 0 => 30, 1 => boundaryB1, _ => boundaryB2 };
-        double high = ZoneIndex switch { 0 => boundaryB1, 1 => boundaryB2, _ => 80 };
+        var (low, high) = PidZoneSchedule.RangeFor(ZoneIndex);
         RangeLabel = $"{low:0.#}~{high:0.#}°C";
         IsTuned = entry.IsTuned;
         PidDisplay = entry.IsTuned

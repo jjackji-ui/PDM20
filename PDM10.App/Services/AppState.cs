@@ -820,6 +820,7 @@ public class AppState : ViewModelBase
 
     public double PidZoneB1Display => PidZoneSchedule.BoundaryB1;
     public double PidZoneB2Display => PidZoneSchedule.BoundaryB2;
+    public double PidZoneB3Display => PidZoneSchedule.BoundaryB3;
 
     // 사용자 요청 : 오토튜닝 중에는 Poll()이 통신을 쉬므로(구간 오토튜닝과 버스 경쟁 방지) DT 화면의
     // 평소 실시간 표시가 멈춘다 - 대신 RunZoneAutoTuneAsync가 자신이 이미 쥐고 있는 통신으로 직접 읽어
@@ -829,7 +830,7 @@ public class AppState : ViewModelBase
 
     public ObservableCollection<PidZoneRow> PidZoneRows { get; } = new()
     {
-        new PidZoneRow(0), new PidZoneRow(1), new PidZoneRow(2),
+        new PidZoneRow(0), new PidZoneRow(1), new PidZoneRow(2), new PidZoneRow(3),
     };
 
     // 사용자 요청 : RS-485 COM 포트를 탭 순환이 아니라 감지된 목록에서 직접 선택하도록 한다.
@@ -926,7 +927,7 @@ public class AppState : ViewModelBase
                 OnPropertyChanged(nameof(ArioPortDisplay));
                 break;
             case "PidZoneB1" when double.TryParse(KeypadInput, out var b1):
-                if (PidZonesFile.ValidateBoundaries(b1, PidZoneSchedule.BoundaryB2, out var b1Err))
+                if (PidZonesFile.ValidateBoundaries(b1, PidZoneSchedule.BoundaryB2, PidZoneSchedule.BoundaryB3, out var b1Err))
                 {
                     PidZoneSchedule.BoundaryB1 = b1;
                     // 사용자 요청(전체 브랜치 리뷰 반영) : 경계가 바뀌면 구간 범위 자체가 달라지므로
@@ -943,7 +944,7 @@ public class AppState : ViewModelBase
                 }
                 break;
             case "PidZoneB2" when double.TryParse(KeypadInput, out var b2):
-                if (PidZonesFile.ValidateBoundaries(PidZoneSchedule.BoundaryB1, b2, out var b2Err))
+                if (PidZonesFile.ValidateBoundaries(PidZoneSchedule.BoundaryB1, b2, PidZoneSchedule.BoundaryB3, out var b2Err))
                 {
                     PidZoneSchedule.BoundaryB2 = b2;
                     HardwareCommunicationService.Instance.InvalidatePidZoneCache();
@@ -954,6 +955,21 @@ public class AppState : ViewModelBase
                 else
                 {
                     Views.CustomMessageBox.Show(b2Err, "PID 구간 설정", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                break;
+            case "PidZoneB3" when double.TryParse(KeypadInput, out var b3):
+                if (PidZonesFile.ValidateBoundaries(PidZoneSchedule.BoundaryB1, PidZoneSchedule.BoundaryB2, b3, out var b3Err))
+                {
+                    PidZoneSchedule.BoundaryB3 = b3;
+                    HardwareCommunicationService.Instance.InvalidatePidZoneCache();
+                    PidZonesFile.Save(BuildPidZonesSnapshot(), FilePaths.PidZonesPath);
+                    RefreshPidZoneRows();
+                    WarnIfBoundaryAffectsTunedZones(2, 3);
+                }
+                else
+                {
+                    Views.CustomMessageBox.Show(b3Err, "PID 구간 설정", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
                 break;
@@ -1032,9 +1048,11 @@ public class AppState : ViewModelBase
     {
         BoundaryB1 = PidZoneSchedule.BoundaryB1,
         BoundaryB2 = PidZoneSchedule.BoundaryB2,
+        BoundaryB3 = PidZoneSchedule.BoundaryB3,
         Zone1 = ToPidZoneEntryData(PidZoneSchedule.Zones[0]),
         Zone2 = ToPidZoneEntryData(PidZoneSchedule.Zones[1]),
         Zone3 = ToPidZoneEntryData(PidZoneSchedule.Zones[2]),
+        Zone4 = ToPidZoneEntryData(PidZoneSchedule.Zones[3]),
     };
 
     private static PidZoneEntryData ToPidZoneEntryData(PidZoneEntry z) => new()
@@ -1073,7 +1091,7 @@ public class AppState : ViewModelBase
     }
 
     // 사용자 요청 : DT 화면 "PID 구간 설정" 팝업 - PidZoneSchedule은 이미 메모리에 있으므로(App.xaml.cs
-    // 시작 시 로드) 장치 통신 없이 바로 3행을 새로고침해 보여준다.
+    // 시작 시 로드) 장치 통신 없이 바로 4행을 새로고침해 보여준다.
     private static void OnOpenPidZones()
     {
         RefreshPidZoneRows();
@@ -1082,10 +1100,11 @@ public class AppState : ViewModelBase
 
     private static void RefreshPidZoneRows()
     {
-        for (int i = 0; i < 3; i++)
-            Instance.PidZoneRows[i].RefreshFrom(PidZoneSchedule.Zones[i], PidZoneSchedule.BoundaryB1, PidZoneSchedule.BoundaryB2);
+        for (int i = 0; i < Instance.PidZoneRows.Count; i++)
+            Instance.PidZoneRows[i].RefreshFrom(PidZoneSchedule.Zones[i]);
         Instance.OnPropertyChanged(nameof(PidZoneB1Display));
         Instance.OnPropertyChanged(nameof(PidZoneB2Display));
+        Instance.OnPropertyChanged(nameof(PidZoneB3Display));
     }
 
     // 사용자 요청(전체 브랜치 리뷰 반영 + 제품 결정) : 경계를 옮기면 이미 튜닝된 구간의 대표온도(중간값)도

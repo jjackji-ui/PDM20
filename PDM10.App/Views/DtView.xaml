@@ -662,6 +662,9 @@
                         <TextBlock Text="경계2(구간2-3)" VerticalAlignment="Center" Width="110" Margin="30,0,0,0" Foreground="#333333"/>
                         <Button Width="90" Height="28" Content="{Binding PidZoneB2Display}"
                                 Background="White" BorderBrush="#999999" Command="{Binding OpenKeypadCommand}" CommandParameter="PidZoneB2"/>
+                        <TextBlock Text="경계3(구간3-4)" VerticalAlignment="Center" Width="110" Margin="30,0,0,0" Foreground="#333333"/>
+                        <Button Width="90" Height="28" Content="{Binding PidZoneB3Display}"
+                                Background="White" BorderBrush="#999999" Command="{Binding OpenKeypadCommand}" CommandParameter="PidZoneB3"/>
                     </StackPanel>
                     <!-- 사용자 요청 : 3구간을 순서대로(이미 튜닝완료된 구간도 포함) 한 번에 다시 튜닝한다.
                          "전체취소"는 지금 도는 구간까지 멈추고 시퀀스 전체를 종료한다(구간별 취소 버튼은
