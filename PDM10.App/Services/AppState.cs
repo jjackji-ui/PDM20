@@ -1143,7 +1143,7 @@ public class AppState : ViewModelBase
     // 멈추고 다음 구간으로 계속 진행하므로, 두 가지를 구분할 별도 플래그가 필요하다.
     private static bool _cancelAllZonesRequested;
 
-    // 사용자 요청 : 3개 구간을 순서대로(0→1→2) 전부 다시 튜닝한다 - 이미 튜닝완료(IsTuned=true)인
+    // 사용자 요청 : 4개 구간을 순서대로(0→1→2→3) 전부 다시 튜닝한다 - 이미 튜닝완료(IsTuned=true)인
     // 구간도 무시하지 않고 다시 돈다. 한 구간이 실패하거나(구간별 취소 포함) 그 구간만 건너뛰고 다음
     // 구간으로 계속 진행한다 - "전체취소"를 눌렀을 때만 시퀀스 자체를 멈춘다.
     private static async Task OnTuneAllZonesAsync()

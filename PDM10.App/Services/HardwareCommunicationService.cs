@@ -280,6 +280,8 @@ public class HardwareCommunicationService
             Exception? deviceSvEx = null;
             (int OperatingType, int StopMv, int ManualReset)? safeConfigRaw = null;
             Exception? safeConfigEx = null;
+            int? heatingMv = null;
+            Exception? heatingMvEx = null;
 
             await Task.Run(() =>
             {
@@ -318,6 +320,15 @@ public class HardwareCommunicationService
                     catch (Exception ex) { deviceSvEx = ex; }
                     try { safeConfigRaw = _tm22cb.ReadSafeOutputConfig(); }
                     catch (Exception ex) { safeConfigEx = ex; }
+
+                    // 사용자 요청 : "진단 표시줄이 팝업 들어가자마자부터 보여야 한다" - 오토튜닝 중이 아닐 때도
+                    // PID 구간 팝업이 열려 있으면 이 폴링 틱에서 가열 조작량(%)까지 같이 읽어 진단 표시줄을
+                    // 채운다(팝업이 닫혀 있으면 불필요한 추가 통신이므로 건너뛴다).
+                    if (AppState.Instance.PidZonesVisible)
+                    {
+                        try { heatingMv = _tm22cb.ReadHeatingMv(); }
+                        catch (Exception ex) { heatingMvEx = ex; }
+                    }
                 }
                 else if (tryReconnectRs485)
                 {
@@ -413,6 +424,20 @@ public class HardwareCommunicationService
                 else OnRs485PollFailure();
 
                 UpdateMismatchAlarms();
+
+                // 사용자 요청 : PID 구간 팝업을 열면(오토튜닝 시작 전이라도) 곧바로 CH1/CH2/SV/RUN/가열출력이
+                // 보여야 한다 - 오토튜닝 중에는 이 블록 자체가 건너뛰어지므로(위 if 조건), 그때는
+                // RunZoneAutoTuneAsync의 UpdateTuneDiagnostics 호출이 대신 표시줄을 채운다.
+                if (AppState.Instance.PidZonesVisible)
+                {
+                    string ch1Str = presentTempEx == null && presentTemp is { } ch1v ? ch1v.ToString("0.0") : "-";
+                    string ch2Str = presentTempCh2Ex == null && presentTempCh2 is { } ch2v ? ch2v.ToString("0.0") : "-";
+                    string svStr = deviceSvEx == null && deviceSv is { } svv ? svv.ToString() : "-";
+                    string runStr = heatingOnEx == null ? (heatingOn == true ? "ON" : "OFF") : "-";
+                    string mvStr = heatingMvEx == null && heatingMv is { } mvv ? mvv.ToString() : "-";
+                    AppState.Instance.TuneDiagnosticsText =
+                        $"CH1 {ch1Str}℃  |  CH2 {ch2Str}℃  |  SV {svStr}℃  |  RUN {runStr}  |  가열출력 {mvStr}%  |  오토튜닝 대기";
+                }
             }
             else if (tryReconnectRs485 && rs485Reconnected)
             {
