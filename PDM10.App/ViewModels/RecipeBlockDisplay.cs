@@ -40,6 +40,7 @@ public class RecipeBlockDisplay : ViewModelBase
                 OnPropertyChanged(nameof(ActiveLabelsVisibility));
                 OnPropertyChanged(nameof(CompactVisibility));
                 OnPropertyChanged(nameof(TabFontSize));
+                OnPropertyChanged(nameof(TabWidth));
             }
         }
     }
@@ -65,6 +66,7 @@ public class RecipeBlockDisplay : ViewModelBase
     });
 
     public Thickness TabPadding => IsActive ? new Thickness(16, 6, 16, 6) : new Thickness(8, 4, 8, 4);
+    public double TabWidth => IsActive ? 152 : double.NaN;
     public double TabOpacity => IsActive ? 1.0 : 0.55;
     // mainWin(현재 측정/선택 블록)·userC_Rcp(현재 편집 블록) 공용 : 활성 블록만 크게 표시.
     public double TabFontSize => IsActive ? 27 : 18;

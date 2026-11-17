@@ -4,6 +4,7 @@ using MigraDoc.DocumentObjectModel.Shapes;
 using MigraDoc.DocumentObjectModel.Tables;
 using MigraDoc.Rendering;
 using PdfSharp.Fonts;
+using PDM10.App.Calc;
 using PDM10.App.Data;
 using PDM10.App.IO;
 using WpfColor = System.Windows.Media.Color;
@@ -27,7 +28,7 @@ public static class PdfReportBuilder
     private static readonly Color Danger = Color.FromRgb(0xff, 0xc7, 0xce);
     private static readonly WpfColor ChartBlue = WpfColor.FromRgb(0x25, 0x63, 0xeb);
 
-    public static void Build(string pdfPath, ExperimentRecord exp, RecipeData recipe, List<ResultRow> results, List<BlockSeries> series)
+    public static void Build(string pdfPath, ExperimentRecord exp, RecipeData recipe, List<ResultRow> results, List<BlockSeries> series, double pressureToleranceBar)
     {
         GlobalFontSettings.FontResolver ??= new WindowsFontResolver();
         string tempDir = Path.Combine(Path.GetTempPath(), "pdm10_pdf_" + Guid.NewGuid().ToString("N"));
@@ -75,7 +76,7 @@ public static class PdfReportBuilder
             section.AddPageBreak();
             AddFigure(section, tempDir, "fig3", "H2 Permeability vs. Temperature", "Temperature (°C)", "H2 Permeability (barrer)",
                 permeabilitySeries, 3, "H2 permeability (barrer) vs. temperature.");
-            AddDecayFigure(section, tempDir, series, blocks, exp, 4);
+            AddDecayFigure(section, tempDir, series, blocks, exp, 4, pressureToleranceBar);
             AddSection5DataTable(section, exp, blocks, results);
 
             section.AddPageBreak();
@@ -198,7 +199,7 @@ public static class PdfReportBuilder
         var dr = t1.AddRow();
         dr.Cells[0].AddParagraph("1");
         dr.Cells[1].AddParagraph(exp.MembraneName);
-        dr.Cells[2].AddParagraph($"{exp.ThicknessUm} µm");
+        dr.Cells[2].AddParagraph($"{exp.ThicknessUm:0.#####} µm");
         dr.Cells[3].AddParagraph($"{temps} ℃");
         t1.Format.SpaceAfter = "0.3cm";
 
@@ -268,7 +269,7 @@ public static class PdfReportBuilder
         capText.Font.Color = Gray;
     }
 
-    private static void AddDecayFigure(Section section, string tempDir, List<BlockSeries> series, List<RecipeBlockData> blocks, ExperimentRecord exp, int figNo)
+    private static void AddDecayFigure(Section section, string tempDir, List<BlockSeries> series, List<RecipeBlockData> blocks, ExperimentRecord exp, int figNo, double pressureToleranceBar)
     {
         var chartSeries = new List<ChartRenderer.ChartSeries>();
         var palette = new[] { WpfColor.FromRgb(0x25, 0x63, 0xeb), WpfColor.FromRgb(0x22, 0x8b, 0x22), WpfColor.FromRgb(0xe6, 0x8a, 0x00), WpfColor.FromRgb(0xb0, 0x30, 0x60) };
@@ -281,10 +282,8 @@ public static class PdfReportBuilder
         List<ChartRenderer.HBand>? bands = null;
         if (blocks.Count > 0)
         {
-            // 사용자 요청 : 계산 윈도우는 SV±10%(비율)가 아니라 SV±0.5bar(절대값) - crossover 계산에
-            // 실제로 쓰이는 윈도우와 일치시킨다.
-            double lo = blocks.Min(b => b.Pressure) - 0.5;
-            double hi = blocks.Max(b => b.Pressure) + 0.5;
+            double lo = PressureTolerance.WindowAround(blocks.Min(b => b.Pressure), pressureToleranceBar).LowBar;
+            double hi = PressureTolerance.WindowAround(blocks.Max(b => b.Pressure), pressureToleranceBar).HighBar;
             bands = new List<ChartRenderer.HBand> { new(lo, hi, WpfColor.FromRgb(0xaa, 0xaa, 0xaa)) };
         }
         byte[] png = ChartRenderer.RenderLineChart($"Pressure Decay Curves ({exp.MembraneName})", "Time (h)", "Pressure (bar, gauge)",
@@ -329,7 +328,7 @@ public static class PdfReportBuilder
             row.Format.Alignment = ParagraphAlignment.Center;
             if (i % 2 == 1) row.Shading.Color = Color.FromRgb(0xf5, 0xf8, 0xfc);
             row.Cells[0].AddParagraph(blocks[i].Temperature.ToString());
-            row.Cells[1].AddParagraph(exp.ThicknessUm.ToString());
+            row.Cells[1].AddParagraph(exp.ThicknessUm.ToString("0.#####"));
             if (results[i].ErrorMessage != null)
             {
                 row.Cells[2].AddParagraph("Error");

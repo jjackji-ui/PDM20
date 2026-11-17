@@ -5,6 +5,60 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              mc:Ignorable="d"
              Width="927" Height="600" Background="White">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <!-- 사용자 요청 : 왼쪽 패널 상단 A(Data)/B(History-Log) 토글 아이콘 - 활성 모드만 파란색으로 강조. -->
+        <Style x:Key="HstModeToggleBtnBase" TargetType="Button">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="Foreground" Value="#99A3AD"/>
+        </Style>
+        <Style x:Key="HstDataToggleBtn" TargetType="Button" BasedOn="{StaticResource HstModeToggleBtnBase}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsDataMode}" Value="True">
+                    <Setter Property="Foreground" Value="#2266DD"/>
+                    <Setter Property="Background" Value="#E8F0FE"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="HstLogToggleBtn" TargetType="Button" BasedOn="{StaticResource HstModeToggleBtnBase}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsLogMode}" Value="True">
+                    <Setter Property="Foreground" Value="#2266DD"/>
+                    <Setter Property="Background" Value="#E8F0FE"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 사용자 요청 : 오른쪽 패널 상단 C(Chart)/D(Excel) 토글 - 활성 보기만 파란 배경. -->
+        <Style x:Key="HstChartToggleBtn" TargetType="Button">
+            <Setter Property="Width" Value="52"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="#EEEEEE"/>
+            <Setter Property="Foreground" Value="#666666"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsChartView}" Value="True">
+                    <Setter Property="Background" Value="#2266DD"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="HstExcelToggleBtn" TargetType="Button" BasedOn="{StaticResource HstChartToggleBtn}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsChartView}" Value="False">
+                    <Setter Property="Background" Value="#2266DD"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
     <Canvas x:Name="Root" Width="927" Height="600">
 
         <!-- 배경 : ui2.pdf "Bg_Hst" 사용, 다른 화면(bg_Main/bg_DT)과 동일하게 927x600 Stretch="Fill"로
@@ -18,31 +72,53 @@
         <Border Canvas.Left="16" Canvas.Top="16" Width="180" Height="568" Background="White">
             <DockPanel>
                 <Grid DockPanel.Dock="Top" Height="36">
-                    <TextBlock Text="측정 이력" FontSize="14" FontWeight="Bold" Foreground="#333333"
-                               VerticalAlignment="Center" Margin="10,0,0,0"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                        <!-- 사용자 요청 : A - "Data"를 나타내는 아이콘, 누르면 기존 실험 목록+차트/엑셀 보기로 전환. -->
+                        <Button AutomationProperties.AutomationId="BtnHstDataMode" Style="{StaticResource HstDataToggleBtn}"
+                                Content="&#xE80A;" ToolTip="Data" Command="{Binding ShowDataModeCommand}"/>
+                        <!-- 사용자 요청 : B - History/Log를 나타내는 아이콘, 누르면 날짜 목록+그 날짜의 History/Log로 전환. -->
+                        <Button AutomationProperties.AutomationId="BtnHstLogMode" Style="{StaticResource HstLogToggleBtn}" Margin="4,0,0,0"
+                                Content="&#xE81C;" ToolTip="History / Log" Command="{Binding ShowLogModeCommand}"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding LeftPanelTitle}" FontSize="12" FontWeight="Bold" Foreground="#333333"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     <Button AutomationProperties.AutomationId="BtnHstReload"
-                            Width="30" Height="30" HorizontalAlignment="Right" Margin="0,0,4,0"
+                            Width="28" Height="28" HorizontalAlignment="Right" Margin="0,0,4,0"
                             Background="Transparent" BorderThickness="0"
-                            FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#2266DD"
+                            FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="#2266DD"
                             Content="&#xE72C;" ToolTip="새로고침"
                             Command="{Binding ReloadCommand}"/>
                 </Grid>
-                <ListBox AutomationProperties.AutomationId="LstHstExperiments"
-                         ItemsSource="{Binding Experiments}" SelectedItem="{Binding SelectedExperiment}"
-                         BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel Margin="8,6">
-                                <TextBlock Text="{Binding ExpDate}" FontWeight="Bold" Foreground="#2255AA" FontSize="13"/>
-                                <TextBlock Text="{Binding RecipeName}" FontSize="12" Foreground="#333333"/>
-                                <!-- 사용자 요청 : RecipeName과 MembraneName이 항상 같은 값(WorkEngine에서
-                                     둘 다 recipe.Name으로 저장)이라 중복으로 보여, 저장 파일명(RawFile)을
-                                     대신 표시한다. -->
-                                <TextBlock Text="{Binding RawFile}" FontSize="11" Foreground="#666666"/>
-                            </StackPanel>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+                <Grid>
+                    <ListBox AutomationProperties.AutomationId="LstHstExperiments"
+                             ItemsSource="{Binding Experiments}" SelectedItem="{Binding SelectedExperiment}"
+                             BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             Visibility="{Binding IsDataMode, Converter={StaticResource BoolToVis}}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="8,6">
+                                    <TextBlock Text="{Binding ExpDate}" FontWeight="Bold" Foreground="#2255AA" FontSize="13"/>
+                                    <TextBlock Text="{Binding RecipeName}" FontSize="12" Foreground="#333333"/>
+                                    <!-- 사용자 요청 : RecipeName과 MembraneName이 항상 같은 값(WorkEngine에서
+                                         둘 다 recipe.Name으로 저장)이라 중복으로 보여, 저장 파일명(RawFile)을
+                                         대신 표시한다. -->
+                                    <TextBlock Text="{Binding RawFile}" FontSize="11" Foreground="#666666"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <!-- 사용자 요청 : B(History/Log) - 왼쪽은 이벤트가 있었던 날짜 목록. -->
+                    <ListBox AutomationProperties.AutomationId="LstHstEventDates"
+                             ItemsSource="{Binding EventDates}" SelectedItem="{Binding SelectedEventDate}"
+                             BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             Visibility="{Binding IsLogMode, Converter={StaticResource BoolToVis}}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" FontWeight="Bold" Foreground="#2255AA" FontSize="13" Margin="8,6"/>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
             </DockPanel>
         </Border>
 
@@ -55,24 +131,43 @@
                      줄(Y좌표)에 맞춰 차트 안(SeriesCanvas, HstView.xaml.cs OnSeriesUpdated)에 표시하고,
                      실험 정보(파일명/레시피명 등) 한 줄만 이 헤더에 남긴다. -->
                 <Grid DockPanel.Dock="Top" Height="44">
-                    <TextBlock Text="{Binding SummaryText}"
-                               TextWrapping="Wrap" FontSize="11" Foreground="#444444"
-                               Margin="12,0,160,0" VerticalAlignment="Center"/>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0">
-                        <!-- 사용자 요청 : Recipe 화면의 파일 아이콘(btn_rcpFileOpen.png)을 재사용하고 크기도 키움.
-                             ui.pdf btn_hstFileOpen : \Output 폴더에서 출력.xlsx를 직접 열어 조회(DB 목록의 보조 경로) -->
-                        <Button AutomationProperties.AutomationId="BtnHstFileOpen"
-                                Width="48" Height="40" Margin="0,0,8,0"
-                                Background="Transparent" BorderThickness="0"
-                                ToolTip="btn_hstFileOpen : \Output 폴더에서 출력.xlsx 열기"
-                                Command="{Binding FileOpenCommand}">
-                            <Image Source="/img/btn_rcpFileOpen.png" Stretch="Uniform"/>
-                        </Button>
-                        <Button AutomationProperties.AutomationId="BtnHstReprint"
-                                Content="PDF 재출력" Width="100" Height="28"
-                                Background="#2266DD" Foreground="White" BorderThickness="0"
-                                Command="{Binding ReprintPdfCommand}"/>
-                    </StackPanel>
+                    <!-- 사용자 요청 : A(Data) 모드 헤더 - 요약문, Chart/Excel 전환, 선택 측정 PDF 보기, 파일 열기/USB 복사. -->
+                    <Grid Visibility="{Binding IsDataMode, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding SummaryText}"
+                                   TextWrapping="Wrap" FontSize="11" Foreground="#444444"
+                                   Margin="12,0,290,0" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <!-- 사용자 요청 : C는 지금과 같은 차트, D는 눌렀을 때 엑셀 파일(시트)을 보여준다. -->
+                            <Button AutomationProperties.AutomationId="BtnHstChartView" Style="{StaticResource HstChartToggleBtn}"
+                                    Content="Chart" Margin="0,0,4,0" Command="{Binding ShowChartViewCommand}"/>
+                            <Button AutomationProperties.AutomationId="BtnHstExcelView" Style="{StaticResource HstExcelToggleBtn}"
+                                    Content="Excel" Margin="0,0,4,0" Command="{Binding ShowExcelViewCommand}"/>
+                            <Button AutomationProperties.AutomationId="BtnHstPdfOpen" Style="{StaticResource HstChartToggleBtn}"
+                                    Content="PDF" Margin="0,0,10,0" ToolTip="선택한 측정의 PDF 결과 보기"
+                                    Command="{Binding OpenSelectedPdfCommand}"/>
+                            <!-- 사용자 요청 : Recipe 화면의 파일 아이콘(btn_rcpFileOpen.png)과 크기를 맞춘다.
+                                 ui.pdf btn_hstFileOpen : \Output 폴더에서 출력.xlsx를 직접 열어 조회(DB 목록의 보조 경로) -->
+                            <Button AutomationProperties.AutomationId="BtnHstFileOpen"
+                                    Width="43" Height="34" Margin="0,0,8,0"
+                                    Background="Transparent" BorderThickness="0"
+                                    ToolTip="btn_hstFileOpen : \Output 폴더에서 출력.xlsx 열기"
+                                    Command="{Binding FileOpenCommand}">
+                                <Image Source="/img/btn_rcpFileOpen.png" Stretch="Uniform"/>
+                            </Button>
+                            <!-- 사용자 요청 : D:\Result의 xlsx/pdf 파일을 USB(C/D 제외 드라이브)로 복사하는 창을 연다. -->
+                            <Button AutomationProperties.AutomationId="BtnHstUsbCopy"
+                                    Width="43" Height="34"
+                                    Background="Transparent" BorderThickness="0" Padding="0"
+                                    FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="#8FA9D4"
+                                    Content="&#xE8C8;" ToolTip="USB로 복사"
+                                    Command="{Binding OpenUsbCopyDialogCommand}"/>
+                        </StackPanel>
+                    </Grid>
+                    <!-- 사용자 요청 : B(History/Log) 모드 헤더 - 선택한 날짜만 간단히 표시. -->
+                    <TextBlock Text="{Binding SelectedEventDate, StringFormat='History / Log - {0}'}"
+                               FontSize="13" FontWeight="Bold" Foreground="#333333"
+                               VerticalAlignment="Center" Margin="12,0,0,0"
+                               Visibility="{Binding IsLogMode, Converter={StaticResource BoolToVis}}"/>
                 </Grid>
 
                 <!-- 사용자 요청으로 차트를 왼쪽으로 50px 이동(Margin 60->10) 후, cht_Hst 카드 안에 여유있게
@@ -80,27 +175,104 @@
                      (660x480 -> 640x470, HstViewModel.PlotWidth/PlotHeight와 반드시 일치). 이후 위쪽
                      Margin도 20->10으로 줄여 카드 안에서 위로 10px 이동했다. -->
                 <Grid Margin="0,4,0,0">
-                    <Canvas Width="640" Height="470" Margin="10,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top">
-                        <Line X1="0" Y1="0"   X2="640" Y2="0"   Stroke="#DDDDDD" StrokeDashArray="2,2"/>
-                        <Line X1="0" Y1="157" X2="640" Y2="157" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
-                        <Line X1="0" Y1="313" X2="640" Y2="313" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
-                        <Line X1="0" Y1="470" X2="640" Y2="470" Stroke="#999999"/>
-                        <Line X1="213" Y1="0" X2="213" Y2="470" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
-                        <Line X1="427" Y1="0" X2="427" Y2="470" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
-                        <Line X1="639" Y1="0" X2="639" Y2="470" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                    <!-- 사용자 요청 : C(Chart) - 기존 압력감쇠 차트. Data 모드 + Chart 보기일 때만 표시. -->
+                    <Grid Visibility="{Binding ShowChart, Converter={StaticResource BoolToVis}}">
+                        <Canvas Width="640" Height="470" Margin="10,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top">
+                            <Line X1="0" Y1="0"   X2="640" Y2="0"   Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                            <Line X1="0" Y1="157" X2="640" Y2="157" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                            <Line X1="0" Y1="313" X2="640" Y2="313" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                            <Line X1="0" Y1="470" X2="640" Y2="470" Stroke="#999999"/>
+                            <Line X1="213" Y1="0" X2="213" Y2="470" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                            <Line X1="427" Y1="0" X2="427" Y2="470" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
+                            <Line X1="639" Y1="0" X2="639" Y2="470" Stroke="#DDDDDD" StrokeDashArray="2,2"/>
 
-                        <!-- 사용자 요청 : Main 화면(cht_Main)과 같은 스타일로 가로선(압력)/세로선(시간) 값 표시.
-                             세로선(시간) 값은 초 대신 시:분:초 형식(ChartMaxTimeLabel)으로 표시한다. -->
-                        <TextBlock Text="{Binding ChartMaxPressureBar, StringFormat={}{0:0.0}}" Canvas.Left="-34" Canvas.Top="-6"  Foreground="#8899AA" FontSize="12"/>
-                        <TextBlock Text="0" Canvas.Left="-22" Canvas.Top="460" Foreground="#8899AA" FontSize="12"/>
-                        <TextBlock Text="0:00:00" Canvas.Left="-6" Canvas.Top="474" Foreground="#8899AA" FontSize="12"/>
-                        <TextBlock Text="{Binding ChartMaxTimeLabel}" Canvas.Left="580" Canvas.Top="474" Foreground="#8899AA" FontSize="12"/>
-                    </Canvas>
-                    <!-- 선택한 실험의 블록별 압력 곡선(Polyline)을 HstView.xaml.cs가 동적으로 채움 -->
-                    <Canvas x:Name="SeriesCanvas" Width="640" Height="470" Margin="10,10,0,0"
-                            HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                            <!-- 사용자 요청 : Main 화면(cht_Main)과 같은 스타일로 가로선(압력)/세로선(시간) 값 표시.
+                                 세로선(시간) 값은 초 대신 시:분:초 형식(ChartMaxTimeLabel)으로 표시한다.
+                                 사용자 요청 : max 압력 라벨을 그래프의 실제 출발 위치(LoadSelected/LoadFromXlsxFile의
+                                 maxPressureBar*=1.1 여백만큼 세로축 맨 위에서 아래로 내려간 지점)에 맞춘다. -->
+                            <TextBlock Text="{Binding ChartMaxPressureBar, StringFormat={}{0:0.0}}" Canvas.Left="-34" Canvas.Top="36"  Foreground="#8899AA" FontSize="12"/>
+                            <!-- 사용자 요청 : 1/3, 2/3 높이의 점선 격자에도 각각의 압력값을 표시한다. -->
+                            <TextBlock Text="{Binding ChartMidPressureBar1, StringFormat={}{0:0.0}}" Canvas.Left="-34" Canvas.Top="150" Foreground="#8899AA" FontSize="12"/>
+                            <TextBlock Text="{Binding ChartMidPressureBar2, StringFormat={}{0:0.0}}" Canvas.Left="-34" Canvas.Top="306" Foreground="#8899AA" FontSize="12"/>
+                            <TextBlock Text="0" Canvas.Left="-22" Canvas.Top="460" Foreground="#8899AA" FontSize="12"/>
+                            <TextBlock Text="0:00:00" Canvas.Left="-6" Canvas.Top="474" Foreground="#8899AA" FontSize="12"/>
+                            <TextBlock Text="{Binding ChartMaxTimeLabel}" Canvas.Left="580" Canvas.Top="474" Foreground="#8899AA" FontSize="12"/>
+                        </Canvas>
+                        <!-- 선택한 실험의 블록별 압력 곡선(Polyline)을 HstView.xaml.cs가 동적으로 채움 -->
+                        <Canvas x:Name="SeriesCanvas" Width="640" Height="470" Margin="10,10,0,0"
+                                HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                    </Grid>
+
+                    <!-- 사용자 요청 : D(Excel) - 기존 XlsxViewerWindow와 같은 시트별 DataGrid를 chart 크기에
+                         맞게 화면 안에 임베드(HstView.xaml.cs가 XlsxSheetViewerBuilder로 채움). -->
+                    <TabControl x:Name="ExcelSheetTabs" Width="640" Height="470" Margin="10,10,0,0"
+                                HorizontalAlignment="Left" VerticalAlignment="Top"
+                                Visibility="{Binding ShowExcel, Converter={StaticResource BoolToVis}}"/>
+
+                    <!-- 사용자 요청 : B(History/Log) - 선택한 날짜의 이벤트를 시간순으로 나열. -->
+                    <ScrollViewer Width="640" Height="470" Margin="10,10,0,0"
+                                  HorizontalAlignment="Left" VerticalAlignment="Top"
+                                  VerticalScrollBarVisibility="Auto"
+                                  Visibility="{Binding IsLogMode, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl ItemsSource="{Binding EventLogLines}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" FontFamily="Consolas" FontSize="13" Foreground="#333333" Margin="0,3,0,0"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                 </Grid>
             </DockPanel>
         </Border>
+
+        <!-- 사용자 요청 : USB로 복사 창 - D:\Result의 xlsx/pdf 파일을 클릭으로 선택/해제(토글)해
+             USB(C/D 제외 드라이브)의 Result 폴더로 복사한다. USB 삽입 시(UsbWatcher) 자동으로도 뜬다. -->
+        <Grid Canvas.Left="0" Canvas.Top="0" Width="927" Height="600" Background="#88000000"
+              Visibility="{Binding UsbCopyDialogVisible, Converter={StaticResource BoolToVis}}">
+            <Border Width="520" Height="440" Background="White" CornerRadius="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <DockPanel Margin="20">
+                    <TextBlock DockPanel.Dock="Top" Text="USB로 복사" FontSize="16" FontWeight="Bold" Foreground="#333333" Margin="0,0,0,6"/>
+                    <TextBlock DockPanel.Dock="Top" Text="복사할 파일을 선택하세요(다시 누르면 선택 해제됩니다)." FontSize="12" Foreground="#666666" Margin="0,0,0,10"/>
+
+                    <TextBlock DockPanel.Dock="Bottom" Text="{Binding UsbCopyStatusText}" FontSize="12" Foreground="#2266DD" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+                        <Button AutomationProperties.AutomationId="BtnUsbCopyExecute"
+                                Content="복사" Width="120" Height="36" Margin="0,0,12,0"
+                                Background="#2255CC" Foreground="White" BorderThickness="0"
+                                Command="{Binding ExecuteUsbCopyCommand}"/>
+                        <Button AutomationProperties.AutomationId="BtnUsbCopyClose"
+                                Content="닫기" Width="120" Height="36"
+                                Background="#DDDDDD" Foreground="#333333" BorderThickness="0"
+                                Command="{Binding CloseUsbCopyDialogCommand}"/>
+                    </StackPanel>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding UsbCopyFiles}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Command="{Binding DataContext.ToggleUsbCopyFileCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                            CommandParameter="{Binding}"
+                                            HorizontalContentAlignment="Left"
+                                            Padding="10,8" Margin="0,0,0,2" BorderThickness="0">
+                                        <Button.Style>
+                                            <Style TargetType="Button">
+                                                <Setter Property="Background" Value="#F5F5F5"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                        <Setter Property="Background" Value="#CCE0FF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <TextBlock Text="{Binding FileName}" FontSize="13" Foreground="#333333"/>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
     </Canvas>
 </UserControl>

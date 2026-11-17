@@ -9,7 +9,7 @@
 ///   - Autonics ARIO-S-DO08N   : 디지털 출력 모듈 (8점, NPN)      - Slot 3
 ///   - Autonics TM2-22CB       : 온도조절기 (Modbus RTU)
 ///   - Stepperonline DM420PR   : 스텝모터 드라이버 (Modbus RTU)
-///   - WIKA A-10 : 압력 센서 4~20mA, 0~16bar 
+///   - WIKA A-10 : 압력 센서 4~20mA, 0~10bar
 ///
 /// 검증/참고 자료:
 ///   - ARIO.csv (레지스터 맵 실측)
@@ -65,25 +65,16 @@
             public const ushort REG_CH1 = 0x07D1; // Modicon 주소 302001 : Channel 1 측정값 (16bit, R)
             public const ushort REG_CH2 = 0x07D2; // Modicon 주소 302002 : Channel 2 측정값 (16bit, R)
 
-            // 전류(mA) → 압력(bar) 물리량 매핑은 선형으로 확정: 4mA=0bar, 20mA=16bar
+            // 전류(mA) → 압력(bar) 선형 환산: 4mA=0bar, 20mA=10bar
             public const double PressureAt4mA_bar  = 0.0;  // 4mA  = 0bar
-            public const double PressureAt20mA_bar = 16.0; // 20mA = 16bar
+            public const double PressureAt20mA_bar = 10.0; // 20mA = 10bar
 
-            // raw 16bit 레지스터값이 4~20mA 구간을 몇 count로 표현하는지는 AI02C2 모듈
-            // 매뉴얼/실측으로 확인되지 않았으므로(모듈에 decimal point 설정이 있다면
-            // 그 설정값에 따라 달라짐), 필요 이상으로 큰 임의값을 가정하는 대신
-            // "소수 둘째자리(0.01bar) 표현에 필요한 최소 count"로 최소 스케일을 채택한다.
-            // 0~16bar를 0.01bar 단위로 표현하려면 최소 1600 count(=16/0.01)면 충분하다.
-            public const double RawAt4mA  = 0;      // 4mA = 0 count
-            public const double RawAt20mA = 1600;   // 20mA = 1600 count (0.01bar 분해능 기준 최소값)
+            // ARIO AI raw는 전류(mA) x 1000으로 출력된다(4mA=4000, 20mA=20000).
+            public const double RawAt4mA  = 4000;   // 4mA = 4000 count
+            public const double RawAt20mA = 20000;  // 20mA = 20000 count
 
             // 환산식: bar = (raw - RawAt4mA) / (RawAt20mA - RawAt4mA) * (PressureAt20mA_bar - PressureAt4mA_bar)
-            //            = raw / 100.0  (위 최소 스케일 채택 시 정확히 100으로 나누기와 동일)
-            //         결과값은 소수 둘째자리로 반올림 (io.md/sw.md 요구사항)
-            // [확인 필요] 위 1600은 실측이 아니라 "최소 요구 분해능" 기준으로 채택한 가정값이다.
-            // AI02C2 모듈에 raw 출력 스케일/decimal point를 설정하는 항목이 있다면 그 값을
-            // 1600(또는 그 배수)으로 맞추고, 설정할 수 없는 고정 스케일 모듈이라면 실제
-            // raw count를 압력 게이지와 대조 실측하여 이 두 상수를 교체할 것.
+            // 결과값은 소수 둘째자리로 반올림한다.
         }
 
         /// <summary>

@@ -1,18 +1,12 @@
 namespace PDM10.App.Calc;
 
-// sql.md area_m2 계산 규칙 : 막 홀더 규격이 15/25/50mm 3종으로 고정됨
+// 사용자 요청 : Recipe 화면의 MBR Diameter는 (구) 15/25/50mm 명목 규격을 실측값으로 보정하던 방식을
+// 없애고, 입력값을 항상 실제(실측) 지름으로 그대로 쓴다.
 public static class MembraneGeometry
 {
-    public static double AreaM2(int nominalDiameterMm)
+    public static double AreaM2(double diameterMm)
     {
-        double actualDiameterMm = nominalDiameterMm switch
-        {
-            50 => 44.04,
-            25 => 21.82,
-            15 => 12.29,
-            _ => nominalDiameterMm, // 미확정 케이스 - sql.md 참고, 실측 전까지 명목값 그대로 사용
-        };
-        double radiusM = actualDiameterMm / 1000.0 / 2.0;
+        double radiusM = diameterMm / 1000.0 / 2.0;
         return Math.PI * radiusM * radiusM;
     }
 }

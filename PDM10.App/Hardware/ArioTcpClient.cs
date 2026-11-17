@@ -45,7 +45,9 @@ public class ArioTcpClient : IDisposable
     {
         double bar = (raw - ARIO.AI02C2.RawAt4mA) / (ARIO.AI02C2.RawAt20mA - ARIO.AI02C2.RawAt4mA)
                      * (ARIO.AI02C2.PressureAt20mA_bar - ARIO.AI02C2.PressureAt4mA_bar);
-        return Math.Round(bar, 2);
+        // 사용자 요청 : 4mA 부근 센서 노이즈로 raw가 RawAt4mA보다 살짝 낮으면 미세한 음수(예: -0.0)가
+        // 나와 화면에 "-0.0"으로 표기된다 - 압력은 음수가 될 수 없으므로 0으로 clamp한다.
+        return Math.Max(0, Math.Round(bar, 2));
     }
 
     // DI04N : FC04, bit8~11 = P1~P4 (Emg/Door/PumpWaterCheck/예비)

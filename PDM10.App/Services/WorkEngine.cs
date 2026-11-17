@@ -13,16 +13,8 @@ namespace PDM10.App.Services;
 public class WorkEngine
 {
     private const double PressureOffsetBar = 1.0; // crossover.py 기본값(대기압 보정)
-    // 사용자 요청 : recipe block 온도 도달 판정을 ±5도(절대값) 대신 목표값 대비 ±10%(비율)로 변경.
-    // (WaitForThermalEquilibriumAsync 등 percent 기준이 남아있는 곳에서만 쓰인다 - CH1 목표온도 도달
-    // 판정은 아래 TempToleranceC(절대값)로 대체됨.)
     private const double TempTolerancePercent = 10.0;
-    // 사용자 요청 : recipe block 온도 도달 판정을 CH2(W-Tank) 목표값 대비 ±10%에서 CH1(Cell) 목표온도
-    // 절대값 ±1℃로 변경.
     private const double TempToleranceC = 1.0;
-    // 사용자 요청 : 온도 도달 후 고정 열평형 대기(dwell)를 없애고, CH2(W-Tank) 온도가 이 시간(1시간) 동안
-    // 변화없이 유지되면 열평형이 이루어진 것으로 보고 측정을 시작한다.
-    private const int Ch2StableSeconds = 3600;
     private const double TimeoutMinutes = 60; // sw.md "공정 기본값" : 도달 판정 타임아웃 60분(온도 도달 대기에는 더 이상 적용 안 함 - 사용자 요청)
 
     // 사용자 요청 : Tank가 비어있는 상태에서 N2/H2 밸브를 열었을 때 목표 압력에 도달하는 시간을, DT 화면에서
@@ -113,6 +105,7 @@ public class WorkEngine
         {
             ExpId = expId,
             MembraneName = recipe.Name,
+            SerialNo = info.SerialNo,
             OrgName = info.OrgName,
             Contact = info.Contact,
             Email = info.Email,
@@ -136,7 +129,7 @@ public class WorkEngine
 
         try
         {
-        state.StatusText = "[시뮬레이션] process.pcs 예비동작 진행 중...";
+        state.StatusText = "[Simulation] Running process.pcs pre-operation...";
         await SimulatePurgeAsync(state, recipe, ct);
 
         // cht_Main : 레시피 블록을 누적해서 겹쳐 그리므로, 모든 블록이 같은 축(최댓값 기준)을 공유하도록
@@ -145,7 +138,7 @@ public class WorkEngine
         // 그려지도록 축의 최댓값을 잡는다(예전엔 ×1.1 비율 여백). y = PlotHeight*(1 - value/axisMax)가
         // 30이 되려면 axisMax = value * PlotHeight/(PlotHeight-30).
         double globalMaxPressure = recipe.Blocks.Max(b => b.Pressure) * AppState.PlotHeight / (AppState.PlotHeight - 30.0);
-        double globalMaxTime = recipe.Blocks.Max(b => EstimateDecayDurationSec(b.Pressure, recipe.IntervalSec, b.Temperature, b.IsWet));
+        double globalMaxTime = recipe.Blocks.Max(b => EstimateDecayDurationSec(b.Pressure, recipe.IntervalSec, b.Temperature, b.IsWet, state.PressureToleranceBar));
         state.ResetChartForRecipe(globalMaxPressure, globalMaxTime);
 
         for (int i = 0; i < recipe.Blocks.Count; i++)
@@ -158,23 +151,23 @@ public class WorkEngine
             MeasurementRepository.InsertRecipeBlock(expId, blockNo, block.Temperature, block.Pressure, block.IsWet);
 
             // 사용자 요청 : 가스를 먼저 채운 뒤 온도를 맞춘다(실제 하드웨어 경로 RunRealAsync와 동일한 순서).
-            state.StatusText = $"[시뮬레이션] Recipe {blockNo}/{recipe.Blocks.Count} - Cell Pressure {block.Pressure}bar 까지 상승 중";
+            state.StatusText = $"[Simulation] Recipe {blockNo}/{recipe.Blocks.Count} - Cell Pressure rising to {block.Pressure}bar";
             await SimulateRampAsync(state, isTemp: false, target: block.Pressure, ct);
 
-            state.StatusText = $"[시뮬레이션] Recipe {blockNo}/{recipe.Blocks.Count} - 온도 {block.Temperature}℃ 도달 대기 (허용오차 ±{TempTolerancePercent:0}%)";
+            state.StatusText = $"[Simulation] Recipe {blockNo}/{recipe.Blocks.Count} - Waiting for temperature {block.Temperature}C (tolerance +/-{TempTolerancePercent:0}%)";
             await SimulateRampAsync(state, isTemp: true, target: block.Temperature, ct);
 
-            state.StatusText = "[시뮬레이션] 열평형 대기 중... (공정 기본값 10분, 시뮬레이션은 압축된 시간으로 진행)";
+            state.StatusText = "[Simulation] Waiting for thermal equilibrium... (default 10 min, compressed for simulation)";
             await Task.Delay(400, ct);
 
-            state.StatusText = $"[시뮬레이션] Recipe {blockNo}/{recipe.Blocks.Count} - 측정 중 (m_dCellP -> 0)";
+            state.StatusText = $"[Simulation] Recipe {blockNo}/{recipe.Blocks.Count} - Measuring (m_dCellP -> 0)";
             state.StartChartBlock(blockNo, $"{block.Temperature}°C", block.IsWet, RecipeBlockDisplay.ColorForTemp(block.Temperature));
             // 버그 수정 : Time을 측정이 다 끝난 뒤 이 for문에서 DateTime.Now로 매기면(루프가 순식간에
             // 도니) 한 블록의 모든 행이 "측정이 끝난 시각"으로 전부 동일하게 찍혔다(사용자 보고 : 2번째
             // 블록의 모든 시간이 종료시간으로 표시됨). 블록 시작 시각을 미리 잡아두고 tSeries(경과초)를
             // 더해 각 행의 실제 측정 시각을 계산한다.
             DateTime blockStartTime = DateTime.Now;
-            var (tSeries, pSeries) = await SimulateDecayAsync(state, block.Pressure, recipe.IntervalSec, block.Temperature, block.IsWet, ct);
+            var (tSeries, pSeries) = await SimulateDecayAsync(state, block.Pressure, recipe.IntervalSec, block.Temperature, block.IsWet, state.PressureToleranceBar, ct);
 
             var blockRaw = new List<RawLogRow>();
             for (int k = 0; k < tSeries.Count; k++)
@@ -183,9 +176,7 @@ public class WorkEngine
             allRaw.AddRange(blockRaw);
             blockSeries.Add(new BlockSeries(blockNo, block.Temperature, tSeries, pSeries));
 
-            // 사용자 요청 : 계산 윈도우는 SV±10%(비율)가 아니라 SV±0.5bar(절대값) - 측정 시작/종료
-            // 압력 범위(block.Pressure±0.5bar)와 동일한 기준으로 맞춘다.
-            double lo = block.Pressure - 0.5, hi = block.Pressure + 0.5;
+            var (lo, hi) = PressureTolerance.WindowAround(block.Pressure, state.PressureToleranceBar);
             // 사용자 요청 : 압력 변화 지점 부족 등으로 이 블록의 crossover 계산이 실패해도 실험 전체를
             // 중단하지 않는다 - 계산값 자리에 오류 사유를 남기고 다음 블록으로 진행한다.
             ResultRow resultRow;
@@ -211,7 +202,7 @@ public class WorkEngine
             {
                 resultRow = new ResultRow { ExpId = expId, BlockNo = blockNo, ErrorMessage = ex.Message };
                 blockErrors.Add((blockNo, block.Temperature, ex.Message));
-                state.StatusText = $"[시뮬레이션] Recipe {blockNo}/{recipe.Blocks.Count} - 계산 실패 ({ex.Message}), 다음 블록으로 진행";
+                state.StatusText = $"[Simulation] Recipe {blockNo}/{recipe.Blocks.Count} - Calculation failed ({ex.Message}), continuing to next block";
             }
             MeasurementRepository.InsertResult(expId, blockNo, resultRow);
             allResults.Add(resultRow);
@@ -220,17 +211,17 @@ public class WorkEngine
         state.SetActiveBlock(0); // pn_subRcp 선택 표시를 첫 블록으로 되돌림(사용자 요청: 완료 후 첫 블록이 선택된 상태)
 
         var xlsxPath = FilePaths.OutputXlsxPath(rawFileName);
-        OutputWorkbook.Save(xlsxPath, allResults, allRaw, recipe);
+        OutputWorkbook.Save(xlsxPath, allResults, allRaw, recipe, info);
 
-        state.StatusText = "[시뮬레이션] PDF 리포트 생성 중...";
+        state.StatusText = "[Simulation] Generating PDF report...";
         var pdfPath = FilePaths.OutputPdfPath(rawFileName);
-        PdfReportBuilder.Build(pdfPath, expRecord, recipe, allResults, blockSeries);
+        PdfReportBuilder.Build(pdfPath, expRecord, recipe, allResults, blockSeries, state.PressureToleranceBar);
 
         info.LastRawFileName = rawFileName;
         info.LastRecipeName = recipe.Name;
         InfoFile.Save(info, FilePaths.InfoPcsPath);
 
-        state.StatusText = $"[시뮬레이션] 측정 완료 - {rawFileName}.xlsx / .pdf 저장됨";
+        state.StatusText = $"[Simulation] Measurement completed - {rawFileName}.xlsx / .pdf saved";
         state.ShowWorkCompletePopup(xlsxPath, pdfPath, errorSummary: BuildBlockErrorSummary(blockErrors)); // 사용자 요청 : DT 저장 완료 팝업과 같은 방식으로 표시
         }
         catch (Exception)
@@ -242,9 +233,8 @@ public class WorkEngine
         }
     }
 
-    // sw.md "Work Start" 실제 하드웨어 경로. process.pcs 예비동작 -> recipe.rcp 블록별 온도(CH1, Cell
-    // 목표온도 ±1℃)/압력 도달 대기(타임아웃 없음) -> CH2(W-Tank)가 1시간 동안 변화없이 유지되면 열평형으로
-    // 보고 -> 가스 채우기 -> 압력감쇠 실측 -> crossover 계산 순서로 진행한다.
+    // sw.md "Work Start" 실제 하드웨어 경로. process.pcs 예비동작 후 레시피 온도/압력에 도달하면
+    // 가스를 채우고 압력감쇠 실측 및 crossover 계산을 진행한다.
     public async Task RunRealAsync(RecipeData recipe, CancellationToken ct)
     {
         var state = AppState.Instance;
@@ -258,6 +248,7 @@ public class WorkEngine
         {
             ExpId = expId,
             MembraneName = recipe.Name,
+            SerialNo = info.SerialNo,
             OrgName = info.OrgName,
             Contact = info.Contact,
             Email = info.Email,
@@ -290,7 +281,7 @@ public class WorkEngine
 
         try
         {
-            state.StatusText = "process.pcs 예비동작(질소 purging) 진행 중...";
+            state.StatusText = "Running process.pcs pre-operation (nitrogen purging)...";
             await RunProcessPcsAsync(recipe, expId, ct);
 
             // cht_Main : 레시피 블록을 누적해서 겹쳐 그리므로, 모든 블록이 같은 축(최댓값 기준)을
@@ -306,16 +297,37 @@ public class WorkEngine
                 ct.ThrowIfCancellationRequested();
                 var block = recipe.Blocks[i];
                 int blockNo = i + 1;
+                double pressureTolerance = state.PressureToleranceBar;
                 state.SetActiveBlock(i);
                 currentBlockIsWet = block.IsWet;
                 MeasurementRepository.InsertRecipeBlock(expId, blockNo, block.Temperature, block.Pressure, block.IsWet);
+                // 사용자 요청 : Hst 화면 History/Log에 표시할 장비 이벤트 - 레시피 블록 측정 시작.
+                MeasurementRepository.InsertEvent($"Recipe block {blockNo}/{recipe.Blocks.Count} started: {block.Temperature}C, {block.Pressure}bar, {(block.IsWet ? "Wet" : "Dry")}");
 
                 // 사용자 요청 : 온도를 먼저 맞춘 뒤 가스를 채운다(원래 루틴으로 되돌림) - 온도 도달까지
                 // 몇 시간씩 걸리는 경우, 가스를 먼저 채워두면 그 긴 대기 시간 동안 압력이 새어나가
                 // 정작 측정을 시작할 때는 목표 압력에서 한참 떨어져 있는 문제가 있었다. 가스는 온도가
                 // 다 맞춰진 직후, 측정 시작 직전에 채워야 채운 압력이 그대로 유지된 채 측정에 들어간다.
                 bool prevWasWet = i > 0 && recipe.Blocks[i - 1].IsWet;
-                state.StatusText = $"Recipe {blockNo}/{recipe.Blocks.Count} - Cell 온도 {block.Temperature}℃ 도달 대기 (허용오차 ±{TempToleranceC:0}℃)";
+
+                // 사용자 요청 : 다음(이번) 블록이 Wet으로 바뀌는 시점(Dry->Wet 전환 또는 처음부터 Wet)이면,
+                // 온도 안정화를 기다리기 전에 가장 먼저 펌프부터 켠다 - 펌프 기동(액체가 Cell까지 도달하는
+                // 물리적 시간, 최소 1분)이 온도 안정화 대기와 겹쳐 진행되어 전체 소요 시간이 줄어든다.
+                // 실제 Cell 개방(RunDryToWetTransitionAsync)은 여전히 온도가 다 맞춰진 뒤에 한다 - 여기서는
+                // 펌프만 미리 켜둔다.
+                DateTime? pumpOnUtc = null;
+                if (block.IsWet && !prevWasWet)
+                {
+                    state.StatusText = $"Recipe {blockNo}/{recipe.Blocks.Count} - Starting pump ahead of Dry->Wet transition";
+                    hw.SetPump(state.MainFlowRate, true);
+                    state.IsPumpRunning = true;
+                    pumpOnUtc = DateTime.UtcNow;
+                }
+
+                state.StatusText = $"Recipe {blockNo}/{recipe.Blocks.Count} - Waiting for Cell temperature {block.Temperature}C (tolerance +/-{TempToleranceC:0}C)";
+
+                await WaitForCellCooldownIfNeededAsync(expId, block.Temperature, $"Recipe {blockNo}/{recipe.Blocks.Count}", ct);
+
                 // 버그 수정 : hw.SetTemp/TempRun은 하드웨어 레지스터만 쓰고 AppState.SetTemp/IsTempRunning은
                 // 건드리지 않아, DT 수동조작 등으로 남아있던 이전(예: 낮은) SetTemp 값이 그대로 남는다.
                 // AppState.PresentTemp의 상시 과열 감시(SetTemp 기준 ±5%)가 이 낡은 값을 그대로 써서,
@@ -342,10 +354,6 @@ public class WorkEngine
                 await WaitForSetpointAsync(expId, () => state.PresentTemp, block.Temperature, $"Recipe {blockNo}/{recipe.Blocks.Count} - 온도(Cell)", ct, pollMs: 1000,
                     resend: () => { hw.SetTemp(block.Temperature); hw.TempRun(); });
 
-                // 사용자 요청 : 열평형 판정은 고정 대기시간(dwell) 대신 CH2(W-Tank, 물탱크)가 1시간 동안
-                // 변화없이 유지되는지로 한다.
-                await WaitForCh2StableAsync(expId, () => state.PresentTempCh2, $"Recipe {blockNo}/{recipe.Blocks.Count}", ct);
-
                 // 사용자 요청(원래 루틴으로 되돌림) : 온도가 다 맞춰진 뒤에야 가스를 채운다 - 측정 시작
                 // 직전에 채워야 온도 도달까지 오래 걸려도 채운 압력이 새지 않고 그대로 유지된다. 직전
                 // 블록과 Dry/Wet이 같으면 기존과 동일하게 동작하고, Dry->Wet으로 바뀌는 시점에만 별도의
@@ -353,7 +361,7 @@ public class WorkEngine
                 // 없으므로 시스템 기본 상태(Dry)에서 시작한다고 본다.
                 if (block.IsWet && !prevWasWet)
                 {
-                    await RunDryToWetTransitionAsync(expId, block, ct);
+                    await RunDryToWetTransitionAsync(expId, block, pumpOnUtc!.Value, pressureTolerance, ct);
                 }
                 else
                 {
@@ -361,7 +369,14 @@ public class WorkEngine
                     {
                         // 사용자 요청 : Main 화면 Flow Rate(MainFlowRate)는 DT 화면 Pump SV(SetPump)와
                         // 독립적인 값이다 - Main 측정은 MainFlowRate로 펌프를 구동한다.
-                        hw.SetPump(state.MainFlowRate, true);
+                        // 사용자 보고("Wet 펌프가 이미 돌고 있는데 30도 측정 시작하는 순간 소음/떨림") 조사 :
+                        // 이전 블록도 Wet이면 펌프가 이미 같은 속도로 계속 돌고 있는데도 여기서 SetPump를
+                        // 다시 호출해 RUN 명령을 또 내려보냈다 - HardwareCommunicationService의 중복
+                        // 방지(_lastSentPump 비교)를 믿고 "같은 값이라 무해하다"고 가정했었지만, 실제로는
+                        // 이미 돌고 있는 축에 RUN 명령을 다시 내리는 것 자체가 드라이버 쪽에서 순간
+                        // 재동기화를 일으켜 소음/떨림의 원인이 될 수 있다 - 이미 펌프가 돌고 있다고
+                        // 확인되면(state.IsPumpRunning) 아예 다시 호출하지 않는다.
+                        if (!state.IsPumpRunning) hw.SetPump(state.MainFlowRate, true);
                         state.IsPumpRunning = true;
                     }
                     else
@@ -370,14 +385,8 @@ public class WorkEngine
                         hw.PumpStop();
                         state.IsPumpRunning = false;
                     }
-                    // 사용자 요청 : 계산/기록 윈도우는 그대로 block 압력 ±0.5bar(예: block 8bar -> 8.5bar
-                    // 시작 ~ 7.5bar 종료)이지만, 채우기 목표는 그보다 0.1bar 더 높은 +0.6bar로 잡는다 -
-                    // 밸브를 막 닫은 직후의 압력 변동(과도상태)이 정확히 측정 시작점(+0.5)이 아니라 그
-                    // 위쪽 여유구간에서 먼저 지나가도록 해서, 측정 윈도우 안에서는 안정된 감쇠만 기록되게
-                    // 한다. Cell로 직접 H2를 채우던 방식 대신, Tank를 채운 뒤 H2를 닫고 Cell 밸브를 열어
-                    // Tank/Cell 압력차가 0.1bar 이하로 10초간 유지되면(Dry->Wet 전환과 같은 방식, 유지시간만
-                    // 10초로 다름) 다음 단계로 넘어간다.
-                    double tankTarget = block.Pressure + 0.6;
+                    // 압력 허용범위 상한보다 0.1bar 높게 채워 과도상태를 측정 전에 지나가게 한다.
+                    double tankTarget = block.Pressure + pressureTolerance + 0.1;
                     await FillCellToTargetAsync(expId, tankTarget, $"Recipe {blockNo}/{recipe.Blocks.Count}", ct);
                 }
 
@@ -390,23 +399,28 @@ public class WorkEngine
                 // 시작하기 전에 Vent 밸브를 100ms씩 열었다 닫았다(펄스)를 반복해 1bar 이하로 낮추는 로직.
                 // await TrimCellPressureWithVentPulsesAsync(expId, block.Pressure + 1.0, ct);
 
-                double measureStopPressure = block.Pressure - 0.5;
-                state.StatusText = $"Recipe {blockNo}/{recipe.Blocks.Count} - 측정 중 (m_dCellP -> {measureStopPressure:0.0}bar)";
+                double measureStopPressure = PressureTolerance.WindowAround(block.Pressure, pressureTolerance).LowBar;
+                state.StatusText = $"Recipe {blockNo}/{recipe.Blocks.Count} - Measuring (m_dCellP -> {measureStopPressure:0.0}bar)";
                 state.StartChartBlock(blockNo, $"{block.Temperature}°C", block.IsWet, RecipeBlockDisplay.ColorForTemp(block.Temperature));
                 // 버그 수정 : Time을 측정이 다 끝난 뒤 이 for문에서 DateTime.Now로 매기면(루프가 순식간에
                 // 도니) 한 블록의 모든 행이 "측정이 끝난 시각"으로 전부 동일하게 찍혔다(사용자 보고 : 2번째
                 // 블록의 모든 시간이 종료시간으로 표시됨). 블록 시작 시각을 미리 잡아두고 tSeries(경과초)를
                 // 더해 각 행의 실제 측정 시각을 계산한다.
                 DateTime blockStartTime = DateTime.Now;
-                // 사용자 요청 : Temperature/W-Tank는 block 설정온도가 아니라 CH1/CH2 "현재" 실측값을
-                // 압력과 같은 샘플링 시점마다 그대로 저장한다(스냅샷 1개가 아니라 매 행마다 실측).
-                var (tSeries, pSeries, temp1Series, temp2Series) = await MeasureDecayRealAsync(expId, state, recipe.IntervalSec, measureStopPressure, ct);
-                hw.PumpStop();
-                state.IsPumpRunning = false;
+                var (tSeries, pSeries, temp1Series) = await MeasureDecayRealAsync(expId, state, recipe.IntervalSec, measureStopPressure, ct);
+                // 사용자 요청 : Wet 펌프는 한 번 켜지면 측정이 끝나거나(ApplySafetyStop) 정지할 때까지
+                // 계속 켜져 있어야 한다 - 다음 블록도 Wet이면 여기서 끄지 않고 그대로 둔다(다음 블록의
+                // "else" 분기가 같은 속도로 다시 세팅할 뿐 실제로 멈췄다 도는 게 아니다). Dry 블록에서만
+                // (원래 이미 꺼져 있어야 하지만 안전하게 재확인 차원으로) 끈다.
+                if (!block.IsWet)
+                {
+                    hw.PumpStop();
+                    state.IsPumpRunning = false;
+                }
 
                 var blockRaw = new List<RawLogRow>();
                 for (int k = 0; k < tSeries.Count; k++)
-                    blockRaw.Add(new RawLogRow { Index = k, Time = blockStartTime.AddSeconds(tSeries[k]), Temperature = temp1Series[k], WTankTemp = temp2Series[k], Pressure = pSeries[k] });
+                    blockRaw.Add(new RawLogRow { Index = k, Time = blockStartTime.AddSeconds(tSeries[k]), Temperature = temp1Series[k], Pressure = pSeries[k] });
                 MeasurementRepository.InsertRawLogBatch(expId, blockNo, blockRaw);
                 allRaw.AddRange(blockRaw);
                 blockSeries.Add(new BlockSeries(blockNo, block.Temperature, tSeries, pSeries));
@@ -417,9 +431,7 @@ public class WorkEngine
                 // xlsx/PDF로 저장하도록 한다.
                 ct.ThrowIfCancellationRequested();
 
-                // 사용자 요청 : 계산 윈도우는 SV±10%(비율)가 아니라 SV±0.5bar(절대값) - 측정 시작/종료
-                // 압력 범위(block.Pressure±0.5bar)와 동일한 기준으로 맞춘다.
-                double lo = block.Pressure - 0.5, hi = block.Pressure + 0.5;
+                var (lo, hi) = PressureTolerance.WindowAround(block.Pressure, pressureTolerance);
                 // 사용자 요청 : 압력 변화 지점 부족 등으로 이 블록의 crossover 계산이 실패해도 실험
                 // 전체를 중단하지 않는다 - 계산값 자리에 오류 사유를 남기고 다음 블록으로 진행한다.
                 ResultRow resultRow;
@@ -440,19 +452,20 @@ public class WorkEngine
                         EosModel = result.EosModel,
                     };
                     state.SetChartBlockResult(blockNo, result.FluxUmolM2S, result.PermeanceGpu, result.PermeabilityBarrer); // 사용자 요청 : Hst 화면처럼 블록이 끝나면 결과값을 범례 앞에 바로 표시한다.
+                    MeasurementRepository.InsertEvent($"Recipe block {blockNo}/{recipe.Blocks.Count} finished: Flux {result.FluxUmolM2S:0.0}, Permeance {result.PermeanceGpu:0.000}, Permeability {result.PermeabilityBarrer:0.0}");
                 }
                 catch (Exception ex)
                 {
                     resultRow = new ResultRow { ExpId = expId, BlockNo = blockNo, ErrorMessage = ex.Message };
                     blockErrors.Add((blockNo, block.Temperature, ex.Message));
-                    state.StatusText = $"Recipe {blockNo}/{recipe.Blocks.Count} - 계산 실패 ({ex.Message}), 다음 블록으로 진행";
+                    state.StatusText = $"Recipe {blockNo}/{recipe.Blocks.Count} - Calculation failed ({ex.Message}), continuing to next block";
+                    MeasurementRepository.InsertEvent($"Recipe block {blockNo}/{recipe.Blocks.Count} calculation failed: {ex.Message}");
                 }
                 MeasurementRepository.InsertResult(expId, blockNo, resultRow);
                 allResults.Add(resultRow);
 
-                // 사용자 요청 : 측정은 이제 block.Pressure-0.5bar(꽤 높은 잔압)에서 끝나므로, 다음 블록을
-                // 시작하기 전에 Cell/Vent를 열어 Tank/Cell 가스를 완전히 빼고 닫는다.
-                state.StatusText = $"Recipe {blockNo}/{recipe.Blocks.Count} - 측정 종료, Tank/Cell 가스 배출 중";
+                // 측정이 목표압력-PressureTolerance에서 끝나므로 다음 블록 전에 Tank/Cell을 배기한다.
+                state.StatusText = $"Recipe {blockNo}/{recipe.Blocks.Count} - Measurement finished, venting Tank/Cell gas";
                 state.CellOn = true;
                 state.VentOn = true;
                 await WaitForFullyVentedAsync(expId, ct);
@@ -462,20 +475,22 @@ public class WorkEngine
             state.FinishChartBlocks(); // 마지막 블록도 더 이상 진행 중이 아니므로 과거(40%) 취급
         state.SetActiveBlock(0); // pn_subRcp 선택 표시를 첫 블록으로 되돌림(사용자 요청: 완료 후 첫 블록이 선택된 상태)
 
+            await CoolToThirtyAsync(expId, ct);
             ApplySafetyStop(currentBlockIsWet); // sw.md Work Start 완료 후 : 온도/펌프 정지, 밸브 안전상태(N2/H2/Cell 닫힘, Vent 개방) 복귀
 
             var xlsxPath = FilePaths.OutputXlsxPath(rawFileName);
-            OutputWorkbook.Save(xlsxPath, allResults, allRaw, recipe);
+            OutputWorkbook.Save(xlsxPath, allResults, allRaw, recipe, info);
 
-            state.StatusText = "PDF 리포트 생성 중...";
+            state.StatusText = "Generating PDF report...";
             var pdfPath = FilePaths.OutputPdfPath(rawFileName);
-            PdfReportBuilder.Build(pdfPath, expRecord, recipe, allResults, blockSeries);
+            PdfReportBuilder.Build(pdfPath, expRecord, recipe, allResults, blockSeries, state.PressureToleranceBar);
 
             info.LastRawFileName = rawFileName;
             info.LastRecipeName = recipe.Name;
             InfoFile.Save(info, FilePaths.InfoPcsPath);
 
-            state.StatusText = $"측정 완료 - {rawFileName}.xlsx / .pdf 저장됨";
+            state.StatusText = $"Measurement completed - {rawFileName}.xlsx / .pdf saved";
+            MeasurementRepository.InsertEvent($"Measurement completed: {rawFileName}");
             // 사용자 요청 : 계산 실패한 블록이 있으면 완료 팝업에 어느 블록에서 왜 실패했는지 표시한다.
             state.ShowWorkCompletePopup(xlsxPath, pdfPath, errorSummary: BuildBlockErrorSummary(blockErrors)); // 사용자 요청 : DT 저장 완료 팝업과 같은 방식으로 표시
         }
@@ -491,17 +506,18 @@ public class WorkEngine
             {
                 state.FinishChartBlocks();
                 var xlsxPath = FilePaths.OutputXlsxPath(rawFileName);
-                OutputWorkbook.Save(xlsxPath, allResults, allRaw, recipe);
+                OutputWorkbook.Save(xlsxPath, allResults, allRaw, recipe, info);
 
                 var pdfPath = FilePaths.OutputPdfPath(rawFileName);
-                PdfReportBuilder.Build(pdfPath, expRecord, recipe, allResults, blockSeries);
+                PdfReportBuilder.Build(pdfPath, expRecord, recipe, allResults, blockSeries, AppState.Instance.PressureToleranceBar);
 
                 info.LastRawFileName = rawFileName;
                 info.LastRecipeName = recipe.Name;
                 InfoFile.Save(info, FilePaths.InfoPcsPath);
 
-                state.StatusText = $"작업이 중지되었습니다 - 정지 시점까지 {rawFileName}.xlsx / .pdf 저장됨";
-                state.ShowWorkCompletePopup(xlsxPath, pdfPath, "측정 중지 - 정지 시점까지 저장됨", BuildBlockErrorSummary(blockErrors));
+                state.StatusText = $"Work stopped - {rawFileName}.xlsx / .pdf saved up to the stop point";
+                if (!state.Emg)
+                    state.ShowWorkCompletePopup(xlsxPath, pdfPath, "Measurement stopped - data up to the stop point saved", BuildBlockErrorSummary(blockErrors));
             }
             throw;
         }
@@ -520,7 +536,7 @@ public class WorkEngine
     }
 
     // 사용자 요청 : Work 도중 예상 못한 예외로 정상 저장 경로(성공/사용자중지)를 못 탄 경우, DB에 남은
-    // 데이터만으로 xlsx/pdf를 만들어 저장한다. HstViewModel.ReprintPdf와 같은 방식으로 DB에서 다시
+    // 데이터만으로 xlsx/pdf를 만들어 저장한다. MeasurementRepository의 조회 메서드로 DB에서 다시
     // 읽어온다 - 이 복구 저장 자체가 실패해도(예: 저장할 데이터가 아예 없음) 원래 예외 전파는 막지 않는다.
     private static void TrySaveFromDatabase(string expId, ExperimentRecord expRecord, RecipeData recipe, string rawFileName, InfoData info)
     {
@@ -537,10 +553,10 @@ public class WorkEngine
                 .ToList();
 
             var xlsxPath = FilePaths.OutputXlsxPath(rawFileName);
-            OutputWorkbook.Save(xlsxPath, results, raw, recipe);
+            OutputWorkbook.Save(xlsxPath, results, raw, recipe, info);
 
             var pdfPath = FilePaths.OutputPdfPath(rawFileName);
-            PdfReportBuilder.Build(pdfPath, expRecord, recipe, results, blockSeries);
+            PdfReportBuilder.Build(pdfPath, expRecord, recipe, results, blockSeries, AppState.Instance.PressureToleranceBar);
 
             info.LastRawFileName = rawFileName;
             info.LastRecipeName = recipe.Name;
@@ -575,8 +591,7 @@ public class WorkEngine
         var cycleLines = new List<ProcessCodeLine>();
         foreach (var line in ProcessCodeFile.Load(FilePaths.ProcessPcsPath))
         {
-            // 사용자 요청 : 열평형 대기시간(DT)은 더 이상 쓰지 않는다(WaitForCh2StableAsync로 대체) -
-            // 이전 버전과의 파일 호환을 위해 DT 라인은 계속 인식하되 값은 무시하고 cycleLines에서 제외만 한다.
+            // 이전 버전과의 파일 호환을 위해 DT 라인은 인식만 하고 실행하지 않는다.
             if (line.Command == "DT") continue;
             if (!line.IsCommentOnly) cycleLines.Add(line);
         }
@@ -591,7 +606,7 @@ public class WorkEngine
         for (int cycle = 0; cycle < purgeCount; cycle++)
         {
             int cycleNo = cycle + 1;
-            string stage = $"예비동작(질소 퍼지) {cycleNo}/{purgeCount}회차";
+            string stage = $"Pre-operation (N2 purge) cycle {cycleNo}/{purgeCount}";
             foreach (var line in cycleLines)
             {
                 ct.ThrowIfCancellationRequested();
@@ -599,29 +614,29 @@ public class WorkEngine
                 {
                     case "VN":
                         state.N2On = line.Value.Trim() == "1";
-                        state.StatusText = $"{stage} - N2 밸브 {(state.N2On ? "개방" : "폐쇄")}";
+                        state.StatusText = $"{stage} - N2 valve {(state.N2On ? "opened" : "closed")}";
                         break;
                     case "SPT":
                         // 버그 수정 : 예측식만 믿고 그 시간만큼만 열었다 닫으니 실측이 예측의 절반 정도만
                         // 들어가는 현상이 확인됐다 - 압력 센서로 직접 목표 도달을 확인하며 기다리고,
                         // 예측식은 상한 시간(타임아웃) 계산에만 안전판으로 쓴다.
                         double n2Predicted = PredictN2ValveOpenSeconds(recipe.N2PressureBar, state.TankPressure);
-                        state.StatusText = $"{stage} - 탱크 압력(N2 퍼징) {recipe.N2PressureBar:0.0}bar 까지 상승 중 (예측 {n2Predicted:0.0}초)";
-                        await WaitForPressureOrPredictedTimeoutAsync(expId, () => state.TankPressure, recipe.N2PressureBar, isN2: true, $"{stage} - 탱크 압력(N2 퍼징)", ct);
+                        state.StatusText = $"{stage} - Tank pressure (N2 purging) rising to {recipe.N2PressureBar:0.0}bar (predicted {n2Predicted:0.0}s)";
+                        await WaitForPressureOrPredictedTimeoutAsync(expId, () => state.TankPressure, recipe.N2PressureBar, isN2: true, $"{stage} - Tank pressure (N2 purging)", ct);
                         break;
                 }
             }
 
             for (int pulse = 1; pulse <= VentCellPulseCount; pulse++)
             {
-                string pulseStage = $"{stage} - Vent/Cell 세척 {pulse}/{VentCellPulseCount}";
+                string pulseStage = $"{stage} - Vent/Cell flush {pulse}/{VentCellPulseCount}";
                 // 사용자 요청 : Cell 밸브를 열기 전에 Vent 밸브를 먼저 닫는다 - Vent는 NO(상시열림) 밸브라
                 // "닫는다"도 능동 동작(DO 신호)이 필요하다(VentOn=false가 그 신호를 보낸다).
-                state.StatusText = $"{pulseStage} - Vent 밸브 폐쇄";
+                state.StatusText = $"{pulseStage} - Closing Vent valve";
                 state.VentOn = false;
 
                 state.CellOn = true;
-                await DelayWithSafetyChecksAsync(expId, 5, ct, $"{pulseStage} - Cell 밸브 개방");
+                await DelayWithSafetyChecksAsync(expId, 5, ct, $"{pulseStage} - Cell valve open");
 
                 // 버그 수정 : Vent를 연 직후(await 없이) 곧바로 다음 펄스의 "Vent 폐쇄"로 넘어가면
                 // 실제로 가스가 빠질 시간이 없어(수 ms 안에 다시 닫힘) 압력이 전혀 변하지 않았다
@@ -629,12 +644,12 @@ public class WorkEngine
                 // 동일하게 5초 동안 실제로 열려있게 한다.
                 state.CellOn = false;
                 state.VentOn = true;
-                await DelayWithSafetyChecksAsync(expId, 5, ct, $"{pulseStage} - Vent 밸브 개방");
+                await DelayWithSafetyChecksAsync(expId, 5, ct, $"{pulseStage} - Vent valve open");
             }
 
             // 사용자 요청 : Fuzz Count 회차가 끝날 때마다(마지막 회차뿐 아니라 매 회차) Cell+Vent 밸브를
             // 모두 열어 Tank 가스가 0.1bar 밑으로 내려갈 때까지 완전히 배출한다.
-            state.StatusText = $"{stage} - Tank/Cell 완전 배기 중";
+            state.StatusText = $"{stage} - Fully venting Tank/Cell";
             state.CellOn = true;
             state.VentOn = true;
             await WaitForFullyVentedAsync(expId, ct);
@@ -645,9 +660,6 @@ public class WorkEngine
             state.VentOn = false;
         }
     }
-
-    private static bool IsWithinTolerance(double present, double target) =>
-        Math.Abs(present - target) <= target * TempTolerancePercent / 100.0;
 
     // 설정값(온도) 도달을 pollMs 간격으로 폴링 대기(기본 500ms). 허용오차 ±10%(목표값 대비).
     // 사용자 요청 : 온도 도달까지 무한정 기다린다 - 기존의 60분 타임아웃 시 알람을 띄우고 재시작하던
@@ -667,7 +679,7 @@ public class WorkEngine
             ct.ThrowIfCancellationRequested();
             CheckSafetyConditions(expId, ct);
             // 사용자 요청 : 대기 중에도 현재/목표값이 계속 갱신되어 "어디서 대기중인지" 알 수 있게 한다.
-            state.StatusText = $"{label} 도달 대기 중 (목표 {target:0.0}, 현재 {readCurrent():0.0})";
+            state.StatusText = $"Waiting for {label} (target {target:0.0}, current {readCurrent():0.0})";
             if (resend != null && resendSw.Elapsed.TotalSeconds >= 10)
             {
                 resend();
@@ -683,42 +695,58 @@ public class WorkEngine
         }
     }
 
-    // 사용자 요청 : Cell(CH1)과 W-Tank(CH2, 새로 연결한 온도 센서) 실측 오차가 ±10% 이내면 열평형
-    // 도달로 보고 측정을 시작한다 - 기존의 고정 대기시간(process.pcs DT) 대신 실측값으로 직접 판정한다.
-    // 타임아웃 없이 도달할 때까지 대기한다(사용자 요청).
-    private async Task WaitForThermalEquilibriumAsync(string expId, Func<double> readCell, Func<double> readTank, string label, CancellationToken ct)
+    // 히터는 가열만 가능하므로, CH1 실측값이 목표보다 높을 때 온도제어를 멈추고 냉각을 기다린다.
+    private async Task WaitForCellCooldownIfNeededAsync(string expId, double targetTemp, string label, CancellationToken ct)
     {
         var state = AppState.Instance;
-        while (!IsWithinTolerance(readTank(), readCell()))
+        var hw = HardwareCommunicationService.Instance;
+        bool needsCooldown = state.PresentTemp > targetTemp;
+        if (!needsCooldown)
         {
-            ct.ThrowIfCancellationRequested();
-            CheckSafetyConditions(expId, ct);
-            state.StatusText = $"{label} 열평형 대기 중 (Cell {readCell():0.0}, W-Tank {readTank():0.0})";
-            await Task.Delay(500, ct);
+            state.FanOn = false;
+            return;
         }
-    }
 
-    // 사용자 요청 : CH1(Cell)이 목표온도 ±1℃에 도달한 뒤, CH2(W-Tank)가 이 시간(1시간) 동안 조금이라도
-    // 바뀌면 그 시점부터 다시 1시간을 재는 식으로 계속 "변화없이 유지"되어야 열평형으로 보고 측정을
-    // 시작한다. 고정 대기시간(dwell) 방식을 대체하며, 타임아웃 없이 안정될 때까지 대기한다.
-    private async Task WaitForCh2StableAsync(string expId, Func<double> readCh2, string label, CancellationToken ct)
-    {
-        var state = AppState.Instance;
-        double lastValue = readCh2();
-        var stableSw = Stopwatch.StartNew();
-        while (stableSw.Elapsed.TotalSeconds < Ch2StableSeconds)
+        state.FanOn = true;
+        hw.TempStop();
+        state.IsTempRunning = false;
+        while (state.PresentTemp > targetTemp)
         {
             ct.ThrowIfCancellationRequested();
             CheckSafetyConditions(expId, ct);
-            double current = readCh2();
-            if (current != lastValue)
-            {
-                lastValue = current;
-                stableSw.Restart();
-            }
-            state.StatusText = $"{label} - W-Tank 온도 안정화 대기 중 (변화없음 {stableSw.Elapsed.TotalMinutes:0}/60분, 현재 {current:0.0}℃)";
+            state.StatusText = $"{label} - Cooling to {targetTemp:0.0}C (Cell {state.PresentTemp:0.0}C)...";
             await Task.Delay(1000, ct);
         }
+        state.FanOn = false;
+    }
+
+    private async Task CoolToThirtyAsync(string expId, CancellationToken ct)
+    {
+        var state = AppState.Instance;
+        var hw = HardwareCommunicationService.Instance;
+
+        hw.SetTemp(30);
+        state.SetTemp = 30;
+        hw.TempStop();
+        state.IsTempRunning = false;
+        state.IsCh1Running = false;
+
+        if (state.PresentTemp <= 30)
+        {
+            state.FanOn = false;
+            return;
+        }
+
+        state.FanOn = true;
+        while (state.PresentTemp > 30)
+        {
+            ct.ThrowIfCancellationRequested();
+            CheckSafetyConditions(expId, ct);
+            state.StatusText = $"Cooling to 30C - current temperature {state.PresentTemp:0.0}C";
+            await Task.Delay(500, ct);
+        }
+
+        state.FanOn = false;
     }
 
     // 사용자 요청 : 예비동작 마지막 회차에서 Cell+Vent를 모두 열어 Tank/Cell을 "완전히" 비울 때 쓴다.
@@ -733,7 +761,7 @@ public class WorkEngine
             CheckSafetyConditions(expId, ct);
             if (sw.Elapsed.TotalMinutes >= TimeoutMinutes)
             {
-                HandleAlarm(expId, "N2_ERROR", "Tank/Cell 완전 배기 타임아웃(60분 초과)", ct);
+                HandleAlarm(expId, "N2_ERROR", "Tank/Cell full vent timeout (over 60 min)", ct);
                 sw.Restart();
             }
             await Task.Delay(100, ct);
@@ -743,28 +771,24 @@ public class WorkEngine
 
     // 사용자 요청 : 직전 블록이 Dry였다가 이번 블록에서 Wet으로 바뀌면, 평소(H2를 열어 목표압력까지
     // 올리는) 경로 대신 습윤화(wetting) 준비 시퀀스를 먼저 수행한다.
-    // 1) DT 화면 펌프 설정값(SetPump)으로 Wet 방향 펌프를 켠다 - 이후 블록(H2 채움/Cell 평형/압력감쇠
-    //    측정)이 끝날 때까지 멈추지 않고 계속 돈다(Wet 상태에서는 프로세스 내내 펌프 On). 1분을 기다리는
-    //    이유는 펌프를 켠 뒤 액체가 Cell까지 도달하는 데 걸리는 시간이 1분이기 때문 - "1분 동작 후 정지"가
-    //    아니라 "1분은 최소한 기다려야 wet 상태가 Cell까지 유지된다"는 뜻이다.
+    // 1) 펌프는 이미 켜져 있다(호출부가 온도 안정화를 기다리기 전에 먼저 켜둠 - 사용자 요청 : 온도
+    //    안정화 대기와 겹쳐 진행해 전체 소요 시간을 줄인다) - 여기서는 그 시점(pumpOnUtc)부터 액체가
+    //    Cell까지 도달하는 데 필요한 최소 1분이 지났는지만 확인하고, 모자란 만큼만 마저 기다린다(온도
+    //    안정화가 1분보다 오래 걸렸다면 이미 충분히 지났으므로 추가로 기다리지 않는다).
     // 2) H2 밸브를 열어 Tank 압력이 (recipe 목표압력+0.2bar)를 넘을 때까지 대기(2분 타임아웃), 넘으면 즉시 닫음
     // 3) 2초 대기
     // 4) Cell 밸브를 열고 Tank-Cell 압력이 같아질 때까지 최소 1분/최대 2분(타임아웃) 대기
-    private async Task RunDryToWetTransitionAsync(string expId, RecipeBlockData block, CancellationToken ct)
+    private async Task RunDryToWetTransitionAsync(string expId, RecipeBlockData block, DateTime pumpOnUtc, double pressureTolerance, CancellationToken ct)
     {
-        var hw = HardwareCommunicationService.Instance;
-        var state = AppState.Instance;
+        int remainingSec = 60 - (int)(DateTime.UtcNow - pumpOnUtc).TotalSeconds;
+        if (remainingSec > 0)
+        {
+            await DelayWithSafetyChecksAsync(expId, remainingSec, ct, "Dry->Wet 전환 - 펌프 기동 후 Cell까지 도달 대기 중");
+        }
 
-        state.StatusText = "Dry->Wet 전환 - 펌프 기동, Cell까지 도달 대기 중(1분)";
-        // 사용자 요청 : Main 측정은 MainFlowRate(DT Pump SV와 독립)로 펌프를 구동한다.
-        hw.SetPump(state.MainFlowRate, true); // 정지시키지 않는다 - 이후 블록 내내 계속 동작
-        state.IsPumpRunning = true; // 사용자 요청 : DT 화면 펌프 토글을 실제 동작 상태와 맞춘다.
-        await DelayWithSafetyChecksAsync(expId, 60, ct);
-
-        // 사용자 요청 : Tank 채우기 목표는 block 압력 + 0.6bar(일반 블록 경로와 동일 - 계산/기록 윈도우
-        // 상한(+0.5bar)보다 0.1bar 더 채워서, 밸브를 닫은 직후의 과도상태가 측정 윈도우 진입 전에
-        // 지나가도록 한다).
-        double tankTarget = block.Pressure + 0.6;
+        // Tank 채우기 목표는 측정 윈도우 상한보다 0.1bar 높게 설정해 과도상태가
+        // 측정 윈도우에 진입하기 전에 지나가도록 한다.
+        double tankTarget = block.Pressure + pressureTolerance + 0.1;
         await FillCellToTargetAsync(expId, tankTarget, "Dry->Wet 전환", ct, TimeSpan.FromMinutes(1), postFillDelayMs: 2000);
     }
 
@@ -783,9 +807,9 @@ public class WorkEngine
         for (int attempt = 1; attempt <= MaxFillAttempts; attempt++)
         {
             double h2Predicted = PredictH2ValveOpenSeconds(tankTarget, state.TankPressure);
-            state.StatusText = $"{label} - Tank 압력 {tankTarget:0.0}bar 까지 상승 중 (예측 {h2Predicted:0.0}초)";
+            state.StatusText = $"{label} - Tank pressure rising to {tankTarget:0.0}bar (predicted {h2Predicted:0.0}s)";
             state.H2On = true;
-            await WaitForPressureOrPredictedTimeoutAsync(expId, () => state.TankPressure, tankTarget, isN2: false, $"{label} - Tank 압력", ct);
+            await WaitForPressureOrPredictedTimeoutAsync(expId, () => state.TankPressure, tankTarget, isN2: false, $"{label} - Tank pressure", ct);
             await CloseH2AndConfirmAsync(tankTarget, ct);
 
             if (postFillDelayMs > 0) await Task.Delay(postFillDelayMs, ct);
@@ -794,13 +818,13 @@ public class WorkEngine
             // 살짝 더 채운 것이므로, 처음과 같은 긴 유지시간(Dry->Wet 1분 등)을 다시 채울 필요 없이
             // 2초만 재확인한다 - 처음(attempt==1)에만 원래 유지시간을 쓴다.
             TimeSpan holdForAttempt = attempt == 1 ? hold : TimeSpan.FromSeconds(2);
-            state.StatusText = $"{label} - Tank/Cell 압력 평형 대기 중";
+            state.StatusText = $"{label} - Waiting for Tank/Cell pressure equalization";
             state.CellOn = true;
             await WaitForEqualizationHoldAsync(expId, holdForAttempt, ct);
 
             if (state.CellPressure >= tankTarget || attempt >= MaxFillAttempts) break;
 
-            state.StatusText = $"{label} - Cell 압력 {state.CellPressure:0.0}bar, 목표({tankTarget:0.0}bar) 미달로 재충전 ({attempt}/{MaxFillAttempts})";
+            state.StatusText = $"{label} - Cell pressure {state.CellPressure:0.0}bar below target ({tankTarget:0.0}bar), refilling ({attempt}/{MaxFillAttempts})";
             state.CellOn = false;
         }
 
@@ -808,7 +832,7 @@ public class WorkEngine
         const int MaxTrimAttempts = 3;
         for (int trim = 1; trim <= MaxTrimAttempts && state.CellPressure >= overshootLimit; trim++)
         {
-            state.StatusText = $"{label} - Cell 압력 {state.CellPressure:0.0}bar, 목표 초과로 Vent 미세 배출 중 ({trim}/{MaxTrimAttempts})";
+            state.StatusText = $"{label} - Cell pressure {state.CellPressure:0.0}bar exceeds target, trimming via Vent ({trim}/{MaxTrimAttempts})";
             state.CellOn = false;
             state.VentOn = true;
             await Task.Delay(20, ct);
@@ -854,7 +878,7 @@ public class WorkEngine
             CheckSafetyConditions(expId, ct);
             if (sw.Elapsed.TotalMinutes >= 2)
             {
-                HandleAlarm(expId, "N2_ERROR", "탱크-셀 압력 평형 타임아웃(2분 초과)", ct);
+                HandleAlarm(expId, "N2_ERROR", "Tank-Cell pressure equalization timeout (over 2 min)", ct);
                 sw.Restart();
             }
             await Task.Delay(500, ct);
@@ -875,7 +899,7 @@ public class WorkEngine
             CheckSafetyConditions(expId, ct);
             if (sw.Elapsed.TotalSeconds >= 30)
             {
-                HandleAlarm(expId, "N2_ERROR", $"Cell 압력 보정 타임아웃(30초 초과) - 목표 {limit:0.0}bar 이하, 현재 {state.CellPressure:0.0}bar", ct);
+                HandleAlarm(expId, "N2_ERROR", $"Cell pressure trim timeout (over 30s) - target below {limit:0.0}bar, current {state.CellPressure:0.0}bar", ct);
                 sw.Restart();
             }
             state.VentOn = true;
@@ -895,7 +919,7 @@ public class WorkEngine
         {
             ct.ThrowIfCancellationRequested();
             CheckSafetyConditions(expId, ct);
-            if (label != null) state.StatusText = $"{label} ({totalSec - elapsed}초)";
+            if (label != null) state.StatusText = $"{label} ({totalSec - elapsed}s)";
             await Task.Delay(1000, ct);
         }
     }
@@ -904,19 +928,12 @@ public class WorkEngine
     // 사용자 요청 : recipe block 측정 도중(압력감쇠 실측 중) 정지하면 그때까지 모은 데이터라도 저장한다 -
     // 취소돼도 예외를 던지지 않고 지금까지 모은 t/p를 그대로 반환한다(취소 자체는 RunRealAsync가
     // ct.IsCancellationRequested로 다시 감지해 상위로 전파한다).
-    // 사용자 요청 : 계산/기록 윈도우는 block 압력 ±0.5bar(예: block 8bar -> 8.5bar~7.5bar)이지만,
-    // Tank/Cell은 그보다 0.1bar 더 높은 block.Pressure+0.6bar까지 채워진 뒤 이 함수가 호출된다(밸브를
-    // 닫은 직후 과도상태가 측정 윈도우 진입 전에 지나가도록) - 시작 조건은 호출부에서 보장되고,
-    // 여기서는 block.Pressure-0.5bar(stopPressure)에 도달하면 멈춘다 - 이전의 고정값(1.0bar)은 block
-    // 압력과 무관해 8bar 실험이든 1bar 실험이든 항상 같은 절대압력에서 끝나는 것이 잘못이었다.
-    // 사용자 요청 : raw 저장값(Temperature/W-Tank)은 block 설정온도가 아니라 CH1/CH2 "현재" 실측값이어야
-    // 한다 - 압력과 같은 샘플링 시점마다 CH1(state.PresentTemp)/CH2(state.PresentTempCh2)도 함께 기록한다.
-    private async Task<(List<double> t, List<double> p, List<double> temp1, List<double> temp2)> MeasureDecayRealAsync(string expId, AppState state, int intervalSec, double stopPressure, CancellationToken ct)
+    // PressureTolerance를 반영한 stopPressure에 도달하면 기록을 멈춘다.
+    private async Task<(List<double> t, List<double> p, List<double> temp1)> MeasureDecayRealAsync(string expId, AppState state, int intervalSec, double stopPressure, CancellationToken ct)
     {
         var t = new List<double>();
         var p = new List<double>();
         var temp1 = new List<double>();
-        var temp2 = new List<double>();
         double elapsed = 0;
         try
         {
@@ -928,7 +945,6 @@ public class WorkEngine
                 t.Add(elapsed);
                 p.Add(pressure);
                 temp1.Add(state.PresentTemp);
-                temp2.Add(state.PresentTempCh2);
                 state.AddChartPoint(elapsed, pressure);
                 // 이 구간에서는 펌프를 별도로 제어하지 않는다(직전 상태 그대로 유지 - Dry->Wet 전환
                 // 후엔 정지 상태, 평소 경로면 동작 상태).
@@ -941,7 +957,7 @@ public class WorkEngine
         {
             // 부분 데이터라도 그대로 반환 - 취소 전파는 RunRealAsync 쪽에서 처리.
         }
-        return (t, p, temp1, temp2);
+        return (t, p, temp1);
     }
 
     // 사용자 요청 : 펌프 워터 체크 센서를 현재 물리적으로 빼놓은 상태라 DI03이 계속 "이상"으로 읽혀
@@ -952,10 +968,10 @@ public class WorkEngine
     private void CheckSafetyConditions(string expId, CancellationToken ct)
     {
         var state = AppState.Instance;
-        if (state.Emg) HandleAlarm(expId, "EMG", "비상정지 스위치가 눌렸습니다.", ct);
-        else if (state.Door) HandleAlarm(expId, "DOOR_OPEN", "도어가 열려 있습니다.", ct);
-        else if (PumpWaterCheckEnabled && !state.WaterOk) HandleAlarm(expId, "PUMP_WATER_CHECK", "펌프 워터 체크 이상입니다.", ct);
-        else if (!HardwareCommunicationService.Instance.IsConnected) HandleAlarm(expId, "COMM_FAIL", "하드웨어 통신이 단절되었습니다.", ct);
+        if (state.Emg) HandleAlarm(expId, "EMG", "Emergency stop switch pressed.", ct);
+        else if (state.Door) HandleAlarm(expId, "DOOR_OPEN", "Door is open.", ct);
+        else if (PumpWaterCheckEnabled && !state.WaterOk) HandleAlarm(expId, "PUMP_WATER_CHECK", "Pump water check failed.", ct);
+        else if (!HardwareCommunicationService.Instance.IsConnected) HandleAlarm(expId, "COMM_FAIL", "Hardware communication disconnected.", ct);
     }
 
     // sw.md "일시정지/비상정지 공통 안전동작" : temp_Stop/mot_Stop, LED 전환, 알람 로그, 이후 운영자 재개/중단 확인.
@@ -969,28 +985,24 @@ public class WorkEngine
         hw.PumpStop();
         state.IsTempRunning = false; // 사용자 요청 : 알람으로 정지된 동안 DT 화면 온도/펌프 토글도 실제 상태와 맞춘다.
         state.IsPumpRunning = false;
-        state.IsCh1Running = false; // 사용자 보고 : 정지 직후 Fan이 다음 폴링 전까지 ON으로 남아있던 문제와 동일하게 즉시 반영.
+        state.IsCh1Running = false;
+        state.FanOn = false;
         // LedStatus로 설정해야 R/G 원시채널 쓰기와 메인화면 3버튼 표시가 함께 갱신된다(RGB 조합: 경고=Yellow, 비상=Red).
         state.LedStatus = alarmType == "EMG" ? DtLedStatus.Red : DtLedStatus.Yellow;
         MeasurementRepository.InsertAlarm(expId, alarmType, message);
-        state.StatusText = $"[알람] {message}";
+        state.StatusText = $"[ALARM] {message}";
+
+        if (alarmType == "EMG")
+            throw new OperationCanceledException("Work stopped by the emergency stop switch.");
 
         // WorkEngine은 MainViewModel.OnStartAsync가 캡처한 UI 스레드 SynchronizationContext 위에서
         // 실행되므로(다른 MessageBox.Show 호출들과 동일 패턴) 별도 Dispatcher.Invoke 없이 바로 호출한다.
         var answer = Views.CustomMessageBox.Show(
-            $"{message}\n\n원인을 해소한 후 [예]를 누르면 작업을 재개하고, [아니오]를 누르면 작업을 중단합니다.",
-            "알람 발생", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            $"{message}\n\nResolve the cause and press [Yes] to resume, or [No] to stop the work.",
+            "Alarm", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         ct.ThrowIfCancellationRequested();
         if (answer != MessageBoxResult.Yes)
-            throw new OperationCanceledException("알람 후 사용자가 작업 중단을 선택했습니다.");
-
-        // 사용자 요청 : 비상정지 스위치가 눌려있는 동안은(DT 화면/다른 화면에서 [예]를 누르더라도)
-        // 재가동되면 안 된다 - AppState.Emg가 아직 true라면(=물리적으로 아직 눌려있음) 재개를 거부한다.
-        if (alarmType == "EMG" && state.Emg)
-        {
-            Views.CustomMessageBox.Show("비상정지 스위치가 아직 눌려있습니다. 해제한 후 다시 시도하세요.", "비상정지", MessageBoxButton.OK, MessageBoxImage.Warning);
-            throw new OperationCanceledException("비상정지가 해제되지 않아 작업을 중단합니다.");
-        }
+            throw new OperationCanceledException("User chose to stop the work after an alarm.");
 
         hw.TempRun();
         state.IsTempRunning = true; // 사용자 요청 : 재개 시 DT 화면 온도 토글도 실제 상태와 맞춘다.
@@ -1019,12 +1031,10 @@ public class WorkEngine
         state.SetTemp = 30;
         hw.TempStop(); // 사용자 요청 : 온도부터 먼저 끈다
         state.IsTempRunning = false;
-        // 사용자 보고 : Main 측정 정지 시 DT 화면 Fan이 ON으로 남아있었다 - Fan은 IsCh1Running(CH1 RUN/STOP
-        // 상태)의 다음 폴링(최대 500ms)이 와야 자동으로 꺼지는데, 그 사이 화면을 보면 정지 직후에도 ON으로
-        // 보인다. 방금 TempStop을 보냈으니 STOP됐다고 바로 반영한다(다음 폴링이 실제로 다른 값을 읽으면
-        // 그 값으로 다시 갱신됨 - Poll()이 이미 하는 것처럼).
+        // 측정 중단/완료 시에는 냉각 Fan도 명시적으로 끈다.
         state.IsCh1Running = false;
-        if (pumpWasWet)
+        state.FanOn = false;
+        if (pumpWasWet && !state.Emg)
         {
             _ = RunPumpPurgeAsync(hw);
         }
@@ -1063,7 +1073,7 @@ public class WorkEngine
         int purgeCount = Math.Max(1, recipe.PurgeCount);
         for (int i = 1; i <= purgeCount; i++)
         {
-            state.StatusText = $"[시뮬레이션] 질소 purging {i}/{purgeCount}";
+            state.StatusText = $"[Simulation] Nitrogen purging {i}/{purgeCount}";
             await Task.Delay(200, ct);
         }
     }
@@ -1084,27 +1094,27 @@ public class WorkEngine
     }
 
     private const int SlowPhaseSteps = 5;
-    private const double SlowPhaseFactor = 0.97; // 초반 완만(윈도우 SV±0.5bar 확보)
     private const double FastPhaseFactor = 0.80; // 이후 급격히 0으로 수렴
 
     // 온도가 높을수록/Wet일수록 투과(누출)가 더 빠르다고 가정해 decay factor를 살짝 조정한다.
     // 같은 Cell Pressure 설정값이라도 블록마다(온도·Dry/Wet 조합) 곡선 모양이 달라지도록 해서,
     // cht_Main 누적 그래프에서 서로 다른 블록의 시뮬레이션 곡선이 완전히 겹쳐버리는 문제를 막는다.
-    // 초반 구간(SlowPhaseSteps)은 CrossoverCalculator의 SV±0.5bar 윈도우 데이터 확보용이라 절대
-    // 건드리지 않고(모든 블록 동일하게 유지), 이후 구간(fast)만 다르게 해서 크로스오버 계산에
-    // 필요한 최소 데이터 포인트 수를 해치지 않으면서 전체 곡선 모양은 블록마다 달라지게 한다.
-    private static (double Slow, double Fast) GetDecayFactors(int temperatureC, bool isWet)
+    private static (double Slow, double Fast) GetDecayFactors(double setPressureBar, double pressureToleranceBar, int temperatureC, bool isWet)
     {
+        double slowDrop = Math.Min(PressureTolerance.Normalize(pressureToleranceBar), setPressureBar * 0.5);
+        double slow = setPressureBar > 0
+            ? Math.Pow(Math.Max(0.01, 1.0 - slowDrop / setPressureBar), 1.0 / SlowPhaseSteps)
+            : 0.97;
         double tempAdjust = (temperatureC - 30) * 0.0015;
         double wetAdjust = isWet ? 0.02 : 0.0;
         double fast = Math.Clamp(FastPhaseFactor - tempAdjust - wetAdjust, 0.55, 0.85);
-        return (SlowPhaseFactor, fast);
+        return (slow, fast);
     }
 
     // 감쇠 시뮬레이션이 몇 초 만에 끝날지 미리 계산 (그래프 x축을 처음부터 고정하기 위함)
-    private static double EstimateDecayDurationSec(double setPressureBar, int intervalSec, int temperatureC, bool isWet)
+    private static double EstimateDecayDurationSec(double setPressureBar, int intervalSec, int temperatureC, bool isWet, double pressureToleranceBar)
     {
-        var (slowFactor, fastFactor) = GetDecayFactors(temperatureC, isWet);
+        var (slowFactor, fastFactor) = GetDecayFactors(setPressureBar, pressureToleranceBar, temperatureC, isWet);
         double pressure = setPressureBar;
         int steps = 0;
         while (pressure > 0.05 && steps < 500)
@@ -1115,12 +1125,12 @@ public class WorkEngine
         return (steps + 1) * intervalSec;
     }
 
-    // 압력 감쇠(decay) 가상 데이터 생성: 초기 구간은 완만하게(윈도우 ±0.5bar 확보), 이후 빠르게 0에 수렴.
+    // 압력 감쇠(decay) 가상 데이터 생성: 설정된 허용범위 안의 샘플을 확보한 뒤 빠르게 0에 수렴한다.
     // 실제 센서의 0.1bar 양자화를 흉내내어 crossover.py 포팅 로직(plateau 중간점 축약)이 그대로 동작하도록 함.
     private static async Task<(List<double> t, List<double> p)> SimulateDecayAsync(
-        AppState state, double setPressureBar, int intervalSec, int temperatureC, bool isWet, CancellationToken ct)
+        AppState state, double setPressureBar, int intervalSec, int temperatureC, bool isWet, double pressureToleranceBar, CancellationToken ct)
     {
-        var (slowFactor, fastFactor) = GetDecayFactors(temperatureC, isWet);
+        var (slowFactor, fastFactor) = GetDecayFactors(setPressureBar, pressureToleranceBar, temperatureC, isWet);
         var t = new List<double>();
         var p = new List<double>();
         double pressure = setPressureBar;

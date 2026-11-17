@@ -5,6 +5,7 @@
 info.pcs의 마지막 작업한 recipe(m_sRcpName)를 우선 로드하고, 파일이 없거나 로드에 실패하면 디폴트 recipe를 자동
 생성해 시작한다: 이름 "Default", Thickness 2um, Diameter 50mm, Interval 20s, 블록 4개 —
 30℃/9bar/Dry, 60℃/9bar/Dry, 30℃/9bar/Wet, 60℃/9bar/Wet.
+메인 레시피 요약의 Pressure Tolerance는 기본 ±0.3bar이며 ±0.1~±0.5bar 중 선택한다. 값은 info.pcs에 즉시 저장되고 다음 실행 시 복원된다. Work 측정 정지점, crossover 계산 윈도우, Tank 충전 목표 및 PDF 그래프 윈도우에 같은 허용범위를 적용한다. 출력.xlsx의 recipe 시트에도 측정 당시 설정값을 기록한다.
 ARIO C-MT 네트워크 통신을 열어 digital과 analog를 연결한다.
 RS-485 통신을 열어 펌프 모터 드라이버와 온도 컨트롤러를 연결한다.
 \ref\ready.pcs를 실행해 장비 준비상태를 점검한다. N2 가스를 열어 있는지 확인, 수소 가스를 열어 있는지 확인
@@ -47,7 +48,7 @@ m_bDO01(sol N2 on=1, off=0) : DO 01
 m_bDO02(sol H2 on=1, off=0) : DO 02
 m_bDO03(sol Cell on=1, off=0) : DO 03
 m_bDO04(sol Vent on=1, off=0) : DO 04
-m_bDO05(Fan on=1, off=0) : DO 05
+m_bDO05(Fan on=1, off=0) : DO 05 (냉각용. 온도컨트롤러 CH1 RUN/히터 상태에 연동하지 않으며, 수동 제어 및 WorkEngine 냉각 구간에서만 ON)
 m_bDO06(LED R on=1, off=0) : DO 06
 m_bDO07(LED G on=1, off=0) : DO 07
 m_bDO08(LED B on=1, off=0) : DO 08
@@ -56,23 +57,24 @@ m_bDI02(Door on=1, off=0) : DI 02
 m_bDI03(Pump water check on=1, off=0) : DI 03
 m_dAI01(Pressure Tank, 아날로그 입력) : AI 01
 m_dAI02(Pressure Cell, 아날로그 입력) : AI 02
-m_dTankP = m_ai01값을 압력값으로 환산(압력 센서 4~20mA=0~16bar 선형 환산, 소수 두째자리, hw.md AI02C2 참고)
-m_dCellP = m_ai02값을 압력값으로 환산(압력 센서 4~20mA=0~16bar 선형 환산, 소수 두째자리, hw.md AI02C2 참고)
+m_dTankP = m_ai01값을 압력값으로 환산(압력 센서 4~20mA=0~10bar 선형 환산, 소수 두째자리, hw.md AI02C2 참고)
+m_dCellP = m_ai02값을 압력값으로 환산(압력 센서 4~20mA=0~10bar 선형 환산, 소수 두째자리, hw.md AI02C2 참고)
 
 ; RS-485 - Temperature, Water Pump (TM2-22CB는 CH1만 사용, CH2 예비)
 m_iPresTemp ; 현재 온도 (TM2-22CB CH1 PV, FC04로 읽음)
 m_iDtSetTemp ; 온도 설정값(SV) — Recipe 자동실행과 userC_DT 수동조작이 공용으로 쓰는 단일 작업 SV. temp_Run(), temp_Stop() 명령으로 On/Off. min=25, max=85 범위 강제. recipe 실행 중 도달판정은 CH1(Cell) 목표온도 ±1℃, 타임아웃 없음("공정 기본값" 절 참고).
-m_iDtSetPump ; 펌프 유량 설정값(ml/m) — Recipe 자동실행과 userC_DT 수동조작이 공용으로 쓰는 단일 작업 SV. mot_On(), mot_Stop() 명령으로 On/Off. min=1ml/m, max=50ml/m 범위 강제. rpm 환산은 agents.md/hw.md의 구간별 선형보간표를 따름.
+m_iDtSetPump ; 펌프 유량 설정값(ml/m) — Recipe 자동실행과 userC_DT 수동조작이 공용으로 쓰는 단일 작업 SV. mot_On(), mot_Stop() 명령으로 On/Off. min=1ml/m, max=50ml/m 범위 강제. RPM 환산은 hw.md의 구간별 선형보간표를 따르며, 기존 보정 범위의 상한은 800rpm(50ml/m)이다. 28ml/min 이상 탈조 보고가 있어 고속 유량 시험은 운전 조건을 확인하며 단계적으로 검증한다.
 m_bMotDir ; 펌프 방향. false=CCW(Dry), true=CW(Wet) — recipe.rcp Dry/Wet 컬럼 값으로 결정
 
 ; recipe
 m_sRcpName ; Recipe Name
+m_sCellType ; Cell Type — recipe.rcp에 저장하며 앱 종료 후 다음 실행 때 복원
 m_dCV ; Cell Volume
 m_arrRcp[,] ; recipe 파일 저장, m_arrRcp[0,] 첫 배열을 recipe 헤더 정보가 있고, 다음 1~10까지 각각 배열을 recipe block이라고 명칭, 최대 10개 블럭 생성
 	m_arrRcp[0,1] ; membrane Thickness
 	m_arrRcp[0,2] ; membrane Diameter — 15/25/50mm 중 택1 고정값(자유입력 아님, sql.md area_m2 계산 참고)
 	m_arrRcp[0,3] ; Interval Time
-	m_arrRcp[0,4] ; Material Type
+	m_arrRcp[0,4] ; Material Name (recipe.rcp의 "Material Name" 항목)
 	m_arrRcp[0,5] ; Manufacturer
 	m_arrRcp[1~10,1] ; Temperaure
 	m_arrRcp[1~10,2] ; Cell Pressure
@@ -120,6 +122,7 @@ ui.pdf의 P&ID 배치는 그대로 두고, 좌상단의 작은 설정(톱니바�
 	; 작업을 다 마치거나 recipe 파일 문서의 EOF를 만나면 측정 종료
 	- sheet3: sheet name = recipe
 	: recipe.rcp 파일 그대로 저장
+	: EOF 다음 한 행을 띄우고 info.pcs의 Serial No/org_name/contact/email/operator/Pressure Tolerance를 1열=제목/2열=내용으로 추가 저장(결과 파일에 장비·소유자 정보와 측정 설정을 매칭). TB_EXPERIMENT.serial_no 컬럼에도 함께 저장한다.
 
 ## recipe code
 - \ref\recipe.rcp 샘플코드 참고
@@ -131,9 +134,9 @@ ui.pdf의 P&ID 배치는 그대로 두고, 좌상단의 작은 설정(톱니바�
 
 ## 공정 기본값
 - 온도 도달 판정: CH1(Cell) 목표온도 ±1℃(절대값), 타임아웃 없음(도달할 때까지 대기)
-- 열평형 판정: 고정 대기시간 대신 CH2(W-Tank) 온도가 1시간 동안 변화없이 유지되면 열평형으로 본다(process.pcs의 DT 라인은 더 이상 쓰이지 않음)
+- 별도의 열평형 대기 없이 CH1(Cell) 온도 도달 후 다음 공정으로 진행한다.
 - 압력 도달 판정 허용오차: ±5%
-- 도달 판정 타임아웃: 60분 (초과시 알람 처리, "알람 처리" 절 참고) — 온도/열평형 대기에는 적용 안 함(위 항목 참고)
+- 도달 판정 타임아웃: 60분 (초과시 알람 처리, "알람 처리" 절 참고) — 온도 대기에는 적용 안 함
 - 통신 재시도 3회, 타임아웃 3분 (hw.md CommPolicy 참고)
 
 ## Work Start
@@ -142,7 +145,6 @@ recipe가 있으면 하드웨어(ARIO/RS-485) 연결 상태를 확인한다. 연
 1) \ref\process.pcs를 실행해 recipe.rcp 수행을 위한 예비동작(질소 퍼징 등)을 완료하고 작업 준비상태로 만든다.
 2) 준비상태가 되면 recipe.rcp(m_arrRcp[1,]~)를 블록 순서대로 실행한다.
 	m_arrRcp[1,1] ; 설정 온도값을 셋팅한다. Temperaure. 도달판정은 CH1(Cell) 목표온도 ±1℃, 타임아웃 없음.
-	; 온도 도달 후 CH2(W-Tank)가 1시간 동안 변화없이 유지되면 열평형으로 보고("공정 기본값" 절 참고) Cell Pressure를 설정값까지 높인다.
 	m_arrRcp[1,2] ; Cell Pressure 설정값. 도달판정 허용오차 ±5%, 타임아웃 60분 적용.
 	m_arrRcp[1,3] ; recipe.rcp 원본 텍스트("Dry"/"Wet")를 그대로 읽어 m_bMotDir에 저장 — Dry면 펌프를 가동하지 않고, Wet이면 CW로 정해진 유량(ml/m)만큼 가동한다.
 	설정 압력까지 도달하면 셀 압력(m_dCellP)이 '0'이 될 때 까지 측정하고, 측정값은 sql db에 저장하고, ui에 그래프와 숫자로 표시한다. crossover.py 계산 윈도우(window_gauge_bar)는 고정값이 아니라 해당 블록 Cell Pressure 설정값(m_arrRcp[n,2]) 기준으로 동적 산출한다(SV±10% — recipe.rcp 샘플 SV=5bar일 때 윈도우(4.5~5.5)bar 비율과 동일하게 일반화).
@@ -152,7 +154,7 @@ recipe가 있으면 하드웨어(ARIO/RS-485) 연결 상태를 확인한다. 연
 
 ## 시뮬레이션 모드
 하드웨어 미연결 상태에서 btn_start를 눌러 '예'를 선택하면 실제 통신 없이 recipe.rcp 로직 그대로 가상 데이터를 생성해 Work Start와 동일한 흐름(예비동작 → 블록별 온도/압력 도달 → 압력 decay 측정 → crossover 계산 → 저장)을 수행한다.
-- 온도/압력 도달, 열평형 대기(CH2 1시간 무변화) 등 시간이 오래 걸리는 구간은 실시간으로 기다리지 않고 압축된 시간으로 빠르게 진행한다. 최종 결과·그래프의 신뢰성을 위해 압력 decay 데이터 자체(시간 간격 m_arrRcp[0,3], 데이터 포인트 수)는 실제 측정과 동일한 형태로 생성한다.
+- 온도/압력 도달 등 시간이 오래 걸리는 구간은 실시간으로 기다리지 않고 압축된 시간으로 빠르게 진행한다. 최종 결과·그래프의 신뢰성을 위해 압력 decay 데이터 자체(시간 간격 m_arrRcp[0,3], 데이터 포인트 수)는 실제 측정과 동일한 형태로 생성한다.
 - 블록별 Cell Pressure 설정값(SV)에서 시작해 순차적으로 감소하는 가상 압력 데이터를 만든다(초반은 완만하게 내려가 crossover 계산 윈도우(SV±10%) 확보 후 점차 빠르게 감소, 0.1bar 단위로 양자화하여 실제 센서 분해능을 흉내냄). m_dCellP가 0에 가까워지면 해당 블록 측정을 종료한다.
 - cht_Main 그래프는 실제 측정과 동일하게 이 가상 데이터로 실시간 갱신되고, recipe 마지막 블록까지 전부 수행한다.
 - 결과는 실제 측정과 동일하게 sql db(TB_EXPERIMENT/TB_RECIPE_BLOCK/TB_RESULT/TB_RAW_LOG)와 출력.xlsx에 저장하되, 시뮬레이션임을 구분할 수 있도록 m_sRawFName(및 출력.xlsx 파일명) 끝에 "_S"를 붙인다. 예: 실측 "260729a_Permeus" -> 시뮬레이션 "260729a_Permeus_S".

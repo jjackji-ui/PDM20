@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
@@ -14,22 +15,64 @@ namespace PDM10.App.ViewModels;
 public class RcpViewModel : ViewModelBase
 {
     private string _recipeName = "";
-    private int _thicknessUm;
-    private int _diameterMm = 50;
+    private double _thicknessUm;
+    private double _diameterMm = 50;
+    private readonly List<(string Name, double DiameterMm, double GasVolumeMl)> _cellTypePresets;
     private int _intervalSec;
     private string _materialType = "";
     private string _manufacturer = "";
 
     public string RecipeName { get => _recipeName; set => SetField(ref _recipeName, value); }
+    public ObservableCollection<string> CellTypeOptions { get; } = new();
+
+    private string _selectedCellType = "Manual";
+    public string SelectedCellType
+    {
+        get => _selectedCellType;
+        set
+        {
+            if (!SetField(ref _selectedCellType, value)) return;
+            OnPropertyChanged(nameof(IsManualCellType));
+            IsCellDetailsExpanded = value == "Manual";
+            OnPropertyChanged(nameof(IsCellDetailsVisible));
+            OnPropertyChanged(nameof(IsCellDetailsToggleVisible));
+            OnPropertyChanged(nameof(MaterialFieldsTop));
+            if (value == "Manual") return;
+
+            var preset = _cellTypePresets.FirstOrDefault(p => p.Name == value);
+            if (preset.Name == null) return;
+            DiameterMm = preset.DiameterMm;
+            CellVolumeMl = preset.GasVolumeMl;
+        }
+    }
+
+    public bool IsManualCellType => SelectedCellType == "Manual";
+    private bool _isCellDetailsExpanded = true;
+    public bool IsCellDetailsExpanded
+    {
+        get => _isCellDetailsExpanded;
+        set
+        {
+            if (!SetField(ref _isCellDetailsExpanded, value)) return;
+            OnPropertyChanged(nameof(IsCellDetailsVisible));
+            OnPropertyChanged(nameof(MaterialFieldsTop));
+            OnPropertyChanged(nameof(CellDetailsToggleIcon));
+        }
+    }
+
+    public bool IsCellDetailsVisible => IsManualCellType || IsCellDetailsExpanded;
+    public bool IsCellDetailsToggleVisible => !IsManualCellType;
+    public double MaterialFieldsTop => IsCellDetailsVisible ? 358 : 238;
+    public string CellDetailsToggleIcon => IsCellDetailsExpanded ? "\uE70E" : "\uE70D";
 
     // 사용자 요청 : DT 화면의 결과 계산이 Recipe 화면에 "현재 입력되어 있는" 값을 그대로 쓸 수 있도록,
     // 저장 여부와 무관하게 값이 바뀔 때마다 AppState.LiveRecipeThicknessUm/DiameterMm에 동기화한다.
-    public int ThicknessUm
+    public double ThicknessUm
     {
         get => _thicknessUm;
         set { if (SetField(ref _thicknessUm, value)) AppState.Instance.LiveRecipeThicknessUm = value; }
     }
-    public int DiameterMm
+    public double DiameterMm
     {
         get => _diameterMm;
         set { if (SetField(ref _diameterMm, value)) AppState.Instance.LiveRecipeDiameterMm = value; }
@@ -38,7 +81,19 @@ public class RcpViewModel : ViewModelBase
     // 사용자 요청 : Cell Volume은 Rcp 화면(MBR Thickness/Diameter 옆)에 있는 값이므로 recipe마다
     // 따로 저장한다(.rcp 파일) - 예전처럼 hwconfig.txt를 공유하는 전역 설정이 아니다.
     private double _cellVolumeDm3 = 0.075;
-    public double CellVolumeDm3 { get => _cellVolumeDm3; set => SetField(ref _cellVolumeDm3, value); }
+    public double CellVolumeDm3
+    {
+        get => _cellVolumeDm3;
+        set { if (SetField(ref _cellVolumeDm3, value)) OnPropertyChanged(nameof(CellVolumeMl)); }
+    }
+    // 사용자 요청 : Recipe 화면의 입력/표시 단위는 ml로 바꾸되, 내부 저장(recipe.rcp/CellVolumeDm3)과
+    // 계산 알고리즘(crossover.py/intake.py 기준, dm³ 단위)은 그대로 dm³를 쓴다 - 화면 경계에서만
+    // ml<->dm³ 환산한다(1dm³=1000ml).
+    public double CellVolumeMl
+    {
+        get => _cellVolumeDm3 * 1000;
+        set => CellVolumeDm3 = value / 1000;
+    }
     // 사용자 요청 : Interval Time 편집 UI는 Recipe 화면에서 없앴지만(Main 화면으로 이동), 저장/로드
     // 시 값이 유지되도록 프로퍼티 자체는 그대로 둔다(ReloadFromAppState가 CurrentRecipe에서 동기화).
     public int IntervalSec { get => _intervalSec; set => SetField(ref _intervalSec, value); }
@@ -71,9 +126,41 @@ public class RcpViewModel : ViewModelBase
     public ICommand AddBlockCommand { get; }
     public ICommand SelectBlockCommand { get; }
     public ICommand SortBlocksCommand { get; }
+    public ICommand ToggleCellInfoCommand { get; }
+    public ICommand ToggleCellDetailsCommand { get; }
+
+    // 사용자 요청 : 정보(i) 아이콘을 누르면 키보드 자리(같은 위치/크기)에 D:\System\cell.pcs 내용을
+    // 그대로 보여준다 - 키보드와 서로 배타적으로 표시되며(CellInfoVisible=true면 키보드는 숨김),
+    // recipe 블록이나 변수 입력란에 포커스가 가면(RcpView.xaml.cs RcpTextBox_GotFocus) 자동으로
+    // 다시 꺼져 키보드가 보이게 된다.
+    private bool _cellInfoVisible;
+    public bool CellInfoVisible
+    {
+        get => _cellInfoVisible;
+        set { if (SetField(ref _cellInfoVisible, value)) { OnPropertyChanged(nameof(KeyboardVisible)); OnPropertyChanged(nameof(LogoVisible)); } }
+    }
+    // 사용자 요청 : 키보드는 실제로 입력이 필요한 순간(recipe 블록/변수 입력란에 포커스가 있을 때)에만
+    // 보이고, 그 외(초기 화면 등)에는 logo_660 이미지를 기본으로 띄운다 - RcpTextBox_GotFocus/LostFocus가
+    // 이 값을 켜고 끈다.
+    private bool _keyboardNeeded;
+    public bool KeyboardNeeded
+    {
+        get => _keyboardNeeded;
+        set { if (SetField(ref _keyboardNeeded, value)) { OnPropertyChanged(nameof(KeyboardVisible)); OnPropertyChanged(nameof(LogoVisible)); } }
+    }
+    public bool KeyboardVisible => KeyboardNeeded && !CellInfoVisible;
+    // 사용자 요청 : 키보드/정보 패널 자리(224,80,660,326)의 기본(디폴트) 화면 - 둘 다 필요 없을 때 표시.
+    public bool LogoVisible => !KeyboardNeeded && !CellInfoVisible;
+    private string _cellPcsContent = "";
+    public string CellPcsContent { get => _cellPcsContent; set => SetField(ref _cellPcsContent, value); }
 
     public RcpViewModel()
     {
+        _cellTypePresets = LoadCellTypePresets();
+        foreach (var preset in _cellTypePresets)
+            CellTypeOptions.Add(preset.Name);
+        CellTypeOptions.Add("Manual");
+
         FileNewCommand = new RelayCommand(_ => OnFileNew());
         FileOpenCommand = new RelayCommand(_ => OnFileOpen());
         FileSaveCommand = new RelayCommand(_ => OnFileSave());
@@ -81,6 +168,11 @@ public class RcpViewModel : ViewModelBase
         AddBlockCommand = new RelayCommand(_ => OnAddBlock(), _ => Blocks.Count < 10);
         SelectBlockCommand = new RelayCommand(p => OnSelectBlock((RecipeBlockDisplay)p!));
         SortBlocksCommand = new RelayCommand(_ => SortBlocks());
+        ToggleCellInfoCommand = new RelayCommand(_ => OnToggleCellInfo());
+        ToggleCellDetailsCommand = new RelayCommand(_ =>
+        {
+            if (!IsManualCellType) IsCellDetailsExpanded = !IsCellDetailsExpanded;
+        });
 
         if (AppState.Instance.CurrentRecipe != null) LoadFromData(AppState.Instance.CurrentRecipe);
         else SnapshotSaved();
@@ -99,7 +191,7 @@ public class RcpViewModel : ViewModelBase
     private static bool RecipeEquals(RecipeData? a, RecipeData? b)
     {
         if (a == null || b == null) return a == b;
-        if (a.Name != b.Name || a.ThicknessUm != b.ThicknessUm || a.DiameterMm != b.DiameterMm ||
+        if (a.Name != b.Name || a.CellType != b.CellType || a.ThicknessUm != b.ThicknessUm || a.DiameterMm != b.DiameterMm ||
             a.CellVolumeDm3 != b.CellVolumeDm3 ||
             a.IntervalSec != b.IntervalSec || a.MaterialType != b.MaterialType || a.Manufacturer != b.Manufacturer ||
             a.N2PressureBar != b.N2PressureBar || a.PurgeCount != b.PurgeCount)
@@ -151,6 +243,10 @@ public class RcpViewModel : ViewModelBase
         ThicknessUm = data.ThicknessUm;
         DiameterMm = data.DiameterMm;
         CellVolumeDm3 = data.CellVolumeDm3;
+        if (!string.IsNullOrWhiteSpace(data.CellType) && CellTypeOptions.Contains(data.CellType))
+            SelectedCellType = data.CellType;
+        else
+            SelectCellTypeForCurrentValues();
         IntervalSec = data.IntervalSec;
         MaterialType = data.MaterialType;
         Manufacturer = data.Manufacturer;
@@ -182,6 +278,7 @@ public class RcpViewModel : ViewModelBase
     private RecipeData ToData() => new()
     {
         Name = RecipeName,
+        CellType = SelectedCellType,
         ThicknessUm = ThicknessUm,
         DiameterMm = DiameterMm,
         CellVolumeDm3 = CellVolumeDm3,
@@ -205,6 +302,7 @@ public class RcpViewModel : ViewModelBase
         RecipeName = "";
         ThicknessUm = 0;
         DiameterMm = 0;
+        SelectedCellType = "Manual";
         IntervalSec = 0;
         MaterialType = "";
         Manufacturer = "";
@@ -216,6 +314,85 @@ public class RcpViewModel : ViewModelBase
         NotifyMaxBlocksChanged();
         AppState.Instance.CurrentRecipe = null;
         SnapshotSaved();
+    }
+
+    // 사용자 요청 : 정보(i) 아이콘 클릭 - D:\System\cell.pcs 내용을 그대로 읽어 키보드 자리에 보여준다.
+    // 다시 누르면 닫힌다(토글). 파일이 없으면 안내 문구를 대신 보여준다.
+    private void OnToggleCellInfo()
+    {
+        if (CellInfoVisible) { CellInfoVisible = false; return; }
+        const string path = @"D:\System\cell.pcs";
+        try
+        {
+            CellPcsContent = File.Exists(path) ? FormatCellInfo(File.ReadAllText(path)) : $"파일을 찾을 수 없습니다: {path}";
+        }
+        catch (Exception ex)
+        {
+            CellPcsContent = $"파일을 읽는 중 오류가 발생했습니다: {ex.Message}";
+        }
+        CellInfoVisible = true;
+    }
+
+    internal static string FormatCellInfo(string content)
+    {
+        return string.Join(Environment.NewLine, content.Split('\n').Select(line =>
+        {
+            string normalizedLine = line.TrimEnd('\r');
+            int slash = normalizedLine.IndexOf('/');
+            if (slash < 0) return normalizedLine;
+
+            int comma = normalizedLine.IndexOf(',', slash + 1);
+            if (comma < 0) return normalizedLine;
+
+            string diameter = normalizedLine[(slash + 1)..comma].Trim();
+            string gasVolume = normalizedLine[(comma + 1)..].Trim();
+            if (!double.TryParse(diameter, NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(gasVolume, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                return normalizedLine;
+
+            return $"{normalizedLine[..(slash + 1)]} MBR Diameter: {diameter}mm, Gas Volume: {gasVolume}ml";
+        }));
+    }
+
+    internal static List<(string Name, double DiameterMm, double GasVolumeMl)> ParseCellTypePresets(string content)
+    {
+        var presets = new List<(string Name, double DiameterMm, double GasVolumeMl)>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string sourceLine in content.Split('\n'))
+        {
+            string line = sourceLine.Trim();
+            int slash = line.IndexOf('/');
+            if (slash <= 0) continue;
+
+            int comma = line.IndexOf(',', slash + 1);
+            if (comma < 0) continue;
+
+            string name = line[..slash].Trim();
+            string diameterText = line[(slash + 1)..comma].Trim();
+            string volumeText = line[(comma + 1)..].Trim();
+            if (name.Length == 0 || name.Equals("Manual", StringComparison.OrdinalIgnoreCase) || !names.Add(name) ||
+                !double.TryParse(diameterText, NumberStyles.Float, CultureInfo.InvariantCulture, out double diameter) ||
+                !double.TryParse(volumeText, NumberStyles.Float, CultureInfo.InvariantCulture, out double volume) ||
+                !double.IsFinite(diameter) || !double.IsFinite(volume))
+                continue;
+
+            presets.Add((name, diameter, volume));
+        }
+        return presets;
+    }
+
+    private static List<(string Name, double DiameterMm, double GasVolumeMl)> LoadCellTypePresets()
+    {
+        const string path = @"D:\System\cell.pcs";
+        return File.Exists(path) ? ParseCellTypePresets(File.ReadAllText(path)) : new();
+    }
+
+    private void SelectCellTypeForCurrentValues()
+    {
+        var preset = _cellTypePresets.FirstOrDefault(p =>
+            Math.Abs(p.DiameterMm - DiameterMm) < 0.000001 &&
+            Math.Abs(p.GasVolumeMl - CellVolumeMl) < 0.000001);
+        SelectedCellType = preset.Name ?? "Manual";
     }
 
     private void OnFileOpen()

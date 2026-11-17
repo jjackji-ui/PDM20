@@ -50,7 +50,8 @@ public static class DtSaveWorkbook
         {
             var row = rows[r];
             s2.Cell(r + 2, 1).Value = row.No;
-            s2.Cell(r + 2, 2).Value = row.Time.ToString("HH:mm:ss");
+            // 사용자 요청 : Time 앞에 날짜도 함께 표기한다(OutputWorkbook과 동일).
+            s2.Cell(r + 2, 2).Value = row.Time.ToString("yyyy-MM-dd HH:mm:ss");
             s2.Cell(r + 2, 3).Value = row.Temperature;
             // 사용자 요청 : 압력은 소수점 둘째자리까지 저장한다(OutputWorkbook과 동일).
             s2.Cell(r + 2, 4).Value = Math.Round(row.PressureBar, 2);

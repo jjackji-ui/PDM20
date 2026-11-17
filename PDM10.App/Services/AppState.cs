@@ -35,6 +35,7 @@ public class AppState : ViewModelBase
         ToggleN2Command = new RelayCommand(_ => OnToggleN2Predictive());
         ToggleH2Command = new RelayCommand(_ => OnToggleH2Predictive());
         ToggleCellCommand = new RelayCommand(_ => OnToggleCellPredictive());
+        ToggleRecipePanelCommand = new RelayCommand(_ => IsRecipePanelExpanded = !IsRecipePanelExpanded);
         ToggleGasAutoModeCommand = new RelayCommand(_ => GasAutoMode = !GasAutoMode);
         ToggleVentCommand = new RelayCommand(_ => VentOn = !VentOn);
         ToggleFanCommand = new RelayCommand(_ => FanOn = !FanOn);
@@ -130,6 +131,34 @@ public class AppState : ViewModelBase
     public const double PlotWidth = 675;
     public const double PlotHeight = 360;
 
+    private bool _isRecipePanelExpanded;
+    public bool IsRecipePanelExpanded
+    {
+        get => _isRecipePanelExpanded;
+        set
+        {
+            if (!SetField(ref _isRecipePanelExpanded, value)) return;
+            OnPropertyChanged(nameof(ChartContainerWidth));
+            OnPropertyChanged(nameof(ChartPlotWidth));
+            OnPropertyChanged(nameof(ChartPlotThirdWidth));
+            OnPropertyChanged(nameof(ChartPlotTwoThirdWidth));
+            OnPropertyChanged(nameof(ChartPlotEndX));
+            OnPropertyChanged(nameof(ChartTimeLabelLeft1));
+            OnPropertyChanged(nameof(ChartTimeLabelLeft2));
+            OnPropertyChanged(nameof(ChartTimeLabelLeft3));
+            ChartUpdated?.Invoke();
+        }
+    }
+
+    public double ChartContainerWidth => IsRecipePanelExpanded ? 700 : 878;
+    public double ChartPlotWidth => ChartContainerWidth - 35;
+    public double ChartPlotThirdWidth => ChartPlotWidth / 3;
+    public double ChartPlotTwoThirdWidth => ChartPlotWidth * 2 / 3;
+    public double ChartPlotEndX => ChartPlotWidth - 2;
+    public double ChartTimeLabelLeft1 => ChartPlotThirdWidth - 22;
+    public double ChartTimeLabelLeft2 => ChartPlotTwoThirdWidth - 22;
+    public double ChartTimeLabelLeft3 => ChartPlotWidth - 29;
+
     private RecipeData? _currentRecipe;
     public RecipeData? CurrentRecipe
     {
@@ -151,8 +180,8 @@ public class AppState : ViewModelBase
 
     // mainWin pn_Rcp 요약 표시용 (CurrentRecipe의 읽기전용 프록시)
     public string RecipeName => CurrentRecipe?.Name ?? "";
-    public int ThicknessUm => CurrentRecipe?.ThicknessUm ?? 0;
-    public int DiameterMm => CurrentRecipe?.DiameterMm ?? 0;
+    public double ThicknessUm => CurrentRecipe?.ThicknessUm ?? 0;
+    public double DiameterMm => CurrentRecipe?.DiameterMm ?? 0;
 
     // 사용자 요청 : Main 화면에서 Interval Time/N2 Pressure/Fuzz Count를 직접 편집할 수 있도록
     // CurrentRecipe에 바로 쓰기가 가능한 프로퍼티로 바꾼다(다른 프록시는 읽기전용 유지).
@@ -177,8 +206,8 @@ public class AppState : ViewModelBase
     // 그대로 쓴다. RcpViewModel이 값이 바뀔 때마다 동기화해두므로(ThicknessUm/DiameterMm setter 참고),
     // Recipe를 아직 저장(Save)하지 않았거나 "New"로 초기화해 CurrentRecipe가 null이어도(OnFileNew)
     // 화면에 입력된 값으로 TryComputeDtResult가 계산할 수 있다.
-    public int LiveRecipeThicknessUm { get; set; }
-    public int LiveRecipeDiameterMm { get; set; }
+    public double LiveRecipeThicknessUm { get; set; }
+    public double LiveRecipeDiameterMm { get; set; }
 
     // 사용자 요청 : Rcp 화면에서 값을 바꾸고 저장하지 않은 채 화면을 나가려 하면 저장 여부를 물어본다.
     // RcpView가 자신을 등록해두면(RecipeHasUnsavedChanges/RequestRecipeSave) MainViewModel.Navigate()가
@@ -237,15 +266,51 @@ public class AppState : ViewModelBase
     public Dictionary<int, (double Flux, double Permeance, double Permeability)> ChartResultsByBlock { get; } = new();
     public event Action? ChartUpdated;
 
+    // 사용자 요청 : USB(C/D를 제외한 드라이브)가 꽂히면 Hst 화면으로 이동해 복사 창을 자동으로 띄운다 -
+    // UsbWatcher가 감지해서 이 이벤트를 올리면, MainViewModel(화면 전환)과 HstViewModel(복사 창 표시)이
+    // 각자 구독해 처리한다.
+    public event Action? UsbInserted;
+    public void RaiseUsbInserted() => UsbInserted?.Invoke();
+
     private double _chartMaxPressureBar = 6;
-    public double ChartMaxPressureBar { get => _chartMaxPressureBar; set => SetField(ref _chartMaxPressureBar, value); }
+    public double ChartMaxPressureBar
+    {
+        get => _chartMaxPressureBar;
+        set
+        {
+            if (SetField(ref _chartMaxPressureBar, value))
+            {
+                OnPropertyChanged(nameof(ChartMidPressureBar1));
+                OnPropertyChanged(nameof(ChartMidPressureBar2));
+            }
+        }
+    }
+    // 사용자 요청 : 가로(압력) 점선 격자(1/3, 2/3 높이)에도 각각의 값을 표시한다 - 맨 위(최댓값)/맨 아래(0)만
+    // 표시되던 것에 중간 두 줄을 추가.
+    public double ChartMidPressureBar1 => ChartMaxPressureBar * 2.0 / 3.0;
+    public double ChartMidPressureBar2 => ChartMaxPressureBar * 1.0 / 3.0;
 
     private double _chartMaxTimeSec = 600;
     public double ChartMaxTimeSec
     {
         get => _chartMaxTimeSec;
-        set => SetField(ref _chartMaxTimeSec, value);
+        set
+        {
+            if (SetField(ref _chartMaxTimeSec, value))
+            {
+                OnPropertyChanged(nameof(ChartTimeLabel1));
+                OnPropertyChanged(nameof(ChartTimeLabel2));
+                OnPropertyChanged(nameof(ChartTimeLabel3));
+            }
+        }
     }
+
+    // 사용자 요청 : cht_Main의 세로 점선(x=225/450/673, PlotWidth=675 기준 1/3·2/3·끝 지점) 아래에
+    // 그 시점의 경과시간을 표시한다 - ChartMaxTimeSec이 실측 최대시간에 맞춰 늘어나므로 그 비율로
+    // 계산한다(HstView의 ChartMaxTimeLabel과 동일한 h:mm:ss 형식).
+    public string ChartTimeLabel1 => TimeSpan.FromSeconds(ChartMaxTimeSec / 3.0).ToString(@"h\:mm\:ss");
+    public string ChartTimeLabel2 => TimeSpan.FromSeconds(ChartMaxTimeSec * 2.0 / 3.0).ToString(@"h\:mm\:ss");
+    public string ChartTimeLabel3 => TimeSpan.FromSeconds(ChartMaxTimeSec).ToString(@"h\:mm\:ss");
 
     // 사용자 요청 : 그래프가 그려지는 동안(측정 중) 곡선의 현재 끝점 위치에 그 시점의 시간/압력 값을
     // x,y축에 표기한다 - AddChartPoint가 Interval 간격으로 불릴 때마다 갱신된다(MainHomeView.xaml.cs 참고).
@@ -377,9 +442,6 @@ public class AppState : ViewModelBase
     public double CellPressureMa => CellPressureRaw / 1000.0;
     public string CellPressureRawDisplay => $"({CellPressureMa:0.000} mA, raw {CellPressureRaw})";
 
-    // Fan은 온도컨트롤러 히터(SSR) 출력이 켜져 있으면 항상 On이어야 한다(FanMustBeOn) - 값이 갱신될
-    // 때마다 조건을 다시 확인해 필요하면 자동으로 켠다.
-    //
     // 사용자 요청 : SV 대비 ±5% 과열 감시(폭주 감지)를 없앤다 - SV가 낮을수록(예: 30도) ±5%는 절대값으로
     // 1.5도 밖에 안 돼서, 정상적인 제어 오버슈트(예: 30도 설정에 32도)까지 "폭주"로 오판해 측정 중간에
     // 히터를 꺼버렸다. 온도컨트롤러 자체(PID/히스테리시스)의 제어에 맡긴다.
@@ -387,20 +449,8 @@ public class AppState : ViewModelBase
     public double PresentTemp
     {
         get => _presentTemp;
-        set
-        {
-            SetField(ref _presentTemp, value); // PV(실측)라 SV 키패드 대상이 아니므로 DisplayText 알림 불필요
-            if (FanMustBeOn) FanOn = true;
-        }
+        set => SetField(ref _presentTemp, value); // PV(실측)라 SV 키패드 대상이 아니므로 DisplayText 알림 불필요
     }
-
-    // 사용자 요청 : TM2-22CB CH2에 추가로 연결한 온도 센서 값(모니터링 전용, 제어 없음).
-    private double _presentTempCh2;
-    public double PresentTempCh2 { get => _presentTempCh2; set => SetField(ref _presentTempCh2, value); }
-
-    // 사용자 보고 : 초기 기동 시 CH2 값이 바로 안 읽힘 - 원인 진단용으로 마지막 통신 결과를 노출한다.
-    private string _ch2CommStatusText = "";
-    public string Ch2CommStatusText { get => _ch2CommStatusText; set => SetField(ref _ch2CommStatusText, value); }
 
     private string _statusText = "";
     public string StatusText { get => _statusText; set => SetField(ref _statusText, value); }
@@ -440,10 +490,11 @@ public class AppState : ViewModelBase
         H2On = false;
         CellOn = false;
         VentOn = true;
+        FanOn = false;
         IsTempRunning = false;
         IsPumpRunning = false;
         LedStatus = DtLedStatus.Red;
-        StatusText = "[알람] 비상정지 스위치가 눌렸습니다.";
+        StatusText = "[ALARM] Emergency stop switch pressed.";
     }
 
     // --- userC_DT : DO 수동 토글 (btn_dt*), 1=컬러/0=그레이 ---
@@ -513,34 +564,18 @@ public class AppState : ViewModelBase
             OnPropertyChanged(nameof(VentImage));
         }
     }
-    // 사용자 요청 : Fan은 온도컨트롤러 CH1이 Run 상태일 때만 On이어야 한다(Stop되면 Fan도 꺼짐). 예전엔
-    // PresentTemp>=30도 조건도 OR로 같이 봤으나, 히터가 꺼진 뒤에도 PV가 30도 밑으로 안 내려가는 동안
-    // Fan이 계속 On으로 보이는 문제가 있어 제거했다.
-    public bool FanMustBeOn => IsCh1Running;
-
-    // 사용자 요청 : DT 화면 Fan을 온도컨트롤러 CH1의 실제 RUN/STOP 상태(TM2에서 읽어온 값)에 연동한다.
-    // 처음엔 CH1 제어 출력(SSR)의 순간 ON/OFF에 연동했으나, RUN 중에는 PID 제어로 출력이 짧은 주기로
-    // 켜졌다 꺼졌다 할 수 있어(그때마다 Fan이 깜빡임) RUN 상태 자체로 바꿨다 - RUN 중에는 계속 켜져
-    // 있고, STOP되면(그리고 PresentTemp도 30도 미만이면) 꺼진다.
+    // CH1 RUN 상태는 상태 표시용이며, 냉각 Fan은 온도컨트롤러 동작과 독립적으로 제어한다.
     private bool _isCh1Running;
     public bool IsCh1Running
     {
         get => _isCh1Running;
-        set
-        {
-            if (!SetField(ref _isCh1Running, value)) return;
-            FanOn = FanMustBeOn; // FanMustBeOn이 false면(STOP + 30도 미만) FanOn 세터의 가드도 통과해 꺼진다.
-        }
+        set => SetField(ref _isCh1Running, value);
     }
 
     public bool FanOn
     {
         get => _fanOn;
-        set
-        {
-            if (!value && FanMustBeOn) return;
-            if (SetField(ref _fanOn, value)) { HardwareCommunicationService.Instance.SetDigitalOutput(ARIO.DO08N.MASK_P5, value); OnPropertyChanged(nameof(FanImage)); OnPropertyChanged(nameof(FanImageWidth)); }
-        }
+        set { if (SetField(ref _fanOn, value)) { HardwareCommunicationService.Instance.SetDigitalOutput(ARIO.DO08N.MASK_P5, value); OnPropertyChanged(nameof(FanImage)); OnPropertyChanged(nameof(FanImageWidth)); } }
     }
 
     // 사용자 요청 : 프로그램 시작 시 기본 LED 상태(Yellow)가 실제 하드웨어에 반영되지 않는 문제 수정.
@@ -627,6 +662,43 @@ public class AppState : ViewModelBase
     // 다른 화면 값은 바뀌지 않는다. Main에서 측정(Work Start) 시 WorkEngine이 구동하는 유량은 이 값이다.
     private double _mainFlowRate = 10.0;
     public double MainFlowRate { get => _mainFlowRate; set => SetField(ref _mainFlowRate, value); }
+    private double _pressureToleranceBar = PressureTolerance.DefaultBar;
+    private bool _loadingPressureTolerance;
+    public IReadOnlyList<double> PressureToleranceOptions { get; } =
+        new[] { 0.1, 0.2, 0.3, 0.4, 0.5 };
+    public double PressureToleranceBar
+    {
+        get => _pressureToleranceBar;
+        set
+        {
+            double normalized = PressureTolerance.Normalize(value);
+            if (!SetField(ref _pressureToleranceBar, normalized) || _loadingPressureTolerance) return;
+            SavePressureToleranceSetting();
+        }
+    }
+
+    internal void LoadPressureToleranceSetting(double value)
+    {
+        _loadingPressureTolerance = true;
+        try { PressureToleranceBar = value; }
+        finally { _loadingPressureTolerance = false; }
+    }
+
+    private void SavePressureToleranceSetting()
+    {
+        try
+        {
+            var info = InfoFile.Load(FilePaths.InfoPcsPath);
+            info.PressureToleranceBar = PressureToleranceBar;
+            InfoFile.Save(info, FilePaths.InfoPcsPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show($"Unable to save Pressure Tolerance: {ex.Message}", "Settings Error",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private bool _pumpIsWet = true;
     public bool PumpIsWet { get => _pumpIsWet; set { if (SetField(ref _pumpIsWet, value)) OnPropertyChanged(nameof(PumpDryWetIcon)); } }
     // 사용자 요청 : RcpView와 동일한 아이콘(icon_Dry.png/icon_Wet.png)을 userC_DT 펌프 Dry/Wet 표시에도 사용.
@@ -645,7 +717,7 @@ public class AppState : ViewModelBase
     public bool IsTempRunning
     {
         get => _isTempRunning;
-        set { SetField(ref _isTempRunning, value); if (FanMustBeOn) FanOn = true; }
+        set => SetField(ref _isTempRunning, value);
     }
     private bool _isPumpRunning;
     public bool IsPumpRunning { get => _isPumpRunning; set => SetField(ref _isPumpRunning, value); }
@@ -824,7 +896,7 @@ public class AppState : ViewModelBase
 
     // 사용자 요청 : 오토튜닝 중에는 Poll()이 통신을 쉬므로(구간 오토튜닝과 버스 경쟁 방지) DT 화면의
     // 평소 실시간 표시가 멈춘다 - 대신 RunZoneAutoTuneAsync가 자신이 이미 쥐고 있는 통신으로 직접 읽어
-    // 이 텍스트를 채운다(CH1/CH2 온도, SV, RUN 여부, 가열 조작량%, 오토튜닝 상태).
+    // 이 텍스트를 채운다(CH1 온도, SV, RUN 여부, 가열 조작량%, 오토튜닝 상태).
     private string _tuneDiagnosticsText = "";
     public string TuneDiagnosticsText { get => _tuneDiagnosticsText; set => SetField(ref _tuneDiagnosticsText, value); }
 
@@ -843,6 +915,7 @@ public class AppState : ViewModelBase
     public ICommand ToggleN2Command { get; }
     public ICommand ToggleH2Command { get; }
     public ICommand ToggleCellCommand { get; }
+    public ICommand ToggleRecipePanelCommand { get; }
     public ICommand ToggleGasAutoModeCommand { get; }
     public ICommand ToggleVentCommand { get; }
     public ICommand ToggleFanCommand { get; }
@@ -1276,6 +1349,7 @@ public class AppState : ViewModelBase
         info.SetTankPressure = Instance.SetTankPressure;
         info.SetCellPressure = Instance.SetCellPressure;
         info.MainFlowRate = Instance.MainFlowRate; // 사용자 요청 : DT Pump SV와 독립적인 값이라 따로 저장한다.
+        info.PressureToleranceBar = Instance.PressureToleranceBar;
         InfoFile.Save(info, FilePaths.InfoPcsPath);
     }
 
@@ -1374,7 +1448,7 @@ public class AppState : ViewModelBase
 
         if (isN2) N2On = false; else H2On = false;
 
-        StatusText = $"{gasName} 밸브 진단 - 목표 {target:0.0}bar, 현재 {TankPressure:0.0}bar (예측 {predictedSec:0.00}초 / 실제 {actualSec:0.00}초)";
+        StatusText = $"{gasName} valve diagnostic - target {target:0.0}bar, current {TankPressure:0.0}bar (predicted {predictedSec:0.00}s / actual {actualSec:0.00}s)";
     }
 
     // 사용자 요청 : Auto 모드에서 Cell 밸브를 누르면 Main 화면 recipe 측정(WorkEngine.FillCellToTargetAsync)과
@@ -1399,14 +1473,14 @@ public class AppState : ViewModelBase
                 if (!CellOn) return;
             }
 
-            StatusText = "Cell 밸브 진단 - Tank/Cell 압력 평형 대기 중";
+            StatusText = "Cell valve diagnostic - waiting for Tank/Cell pressure equalization";
             CellOn = true;
             TimeSpan hold = attempt == 1 ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(2);
             await WaitForCellEqualizationAsync(hold);
 
             if (CellPressure >= target || attempt >= MaxFillAttempts) break;
 
-            StatusText = $"Cell 밸브 진단 - Cell 압력 {CellPressure:0.0}bar, 목표({target:0.0}bar) 미달로 재충전 ({attempt}/{MaxFillAttempts})";
+            StatusText = $"Cell valve diagnostic - Cell pressure {CellPressure:0.0}bar below target ({target:0.0}bar), refilling ({attempt}/{MaxFillAttempts})";
             CellOn = false;
         }
 
@@ -1414,7 +1488,7 @@ public class AppState : ViewModelBase
         const int MaxTrimAttempts = 3;
         for (int trim = 1; trim <= MaxTrimAttempts && CellPressure >= overshootLimit; trim++)
         {
-            StatusText = $"Cell 밸브 진단 - Cell 압력 {CellPressure:0.0}bar, 목표 초과로 Vent 미세 배출 중 ({trim}/{MaxTrimAttempts})";
+            StatusText = $"Cell valve diagnostic - Cell pressure {CellPressure:0.0}bar exceeds target, trimming via Vent ({trim}/{MaxTrimAttempts})";
             CellOn = false;
             VentOn = true;
             await Task.Delay(20);
@@ -1424,7 +1498,7 @@ public class AppState : ViewModelBase
         }
 
         CellOn = false;
-        StatusText = $"Cell 밸브 진단 - 목표 {target:0.0}bar, 현재 {CellPressure:0.0}bar";
+        StatusText = $"Cell valve diagnostic - target {target:0.0}bar, current {CellPressure:0.0}bar";
     }
 
     private async Task WaitForCellEqualizationAsync(TimeSpan minHold)
@@ -1488,12 +1562,31 @@ public class AppState : ViewModelBase
 
     // sw.md : mot_On/mot_Stop 명령으로 펌프를 동작/정지한다. On은 현재 SV(SetPump)/방향(PumpIsWet)으로 구동한다.
     // 사용자 요청 : Emg가 유지되는 동안은 재가동할 수 없다.
+    private static int _pumpRunCommitGeneration;
+    // 사용자 보고 : "펌프 On/Off 버튼 눌렀을 때 딜레이 있음" - hw.SetPump/PumpStop 자체가 블로킹 RS-485
+    // 쓰기라 UI 스레드(토글 버튼 클릭 핸들러)에서 직접 부르면 화면이 멈춘다. OnToggleTempRun(온도 쪽은
+    // 이미 이렇게 고쳐져 있었음 - 이 메서드만 그 수정이 누락돼 있었다)과 동일하게 백그라운드 스레드에서
+    // 세마포로 직렬화해 수행하고, 반영될 때까지(IsPumpApplied) 기다린다.
+    private static readonly SemaphoreSlim _pumpRunCommitLock = new(1, 1);
     private void OnTogglePumpRun()
     {
         if (!IsPumpRunning && Emg) return;
         IsPumpRunning = !IsPumpRunning;
-        if (IsPumpRunning) HardwareCommunicationService.Instance.SetPump(SetPump, PumpIsWet);
-        else HardwareCommunicationService.Instance.PumpStop();
+        bool run = IsPumpRunning;
+        int myGeneration = Interlocked.Increment(ref _pumpRunCommitGeneration);
+        _ = Task.Run(async () =>
+        {
+            var hw = HardwareCommunicationService.Instance;
+            await _pumpRunCommitLock.WaitAsync();
+            try
+            {
+                if (myGeneration != _pumpRunCommitGeneration) return; // 그 사이 더 최신 요청이 들어옴 - 폐기.
+                if (run) hw.SetPump(SetPump, PumpIsWet); else hw.PumpStop();
+            }
+            finally { _pumpRunCommitLock.Release(); }
+            while (myGeneration == _pumpRunCommitGeneration && !hw.IsPumpApplied())
+                await Task.Delay(300);
+        });
     }
 
     // 하드웨어 미연결 등으로 클릭 즉시 Cell Pressure<=0.1이면 반복문이 await 없이 첫 회차에 바로
@@ -1556,7 +1649,7 @@ public class AppState : ViewModelBase
             var result = TryComputeDtResult(rows);
             DtSaveWorkbook.Save(path, rows, SetTankPressure, SetCellPressure, SetPump, SetTemp, result);
             fullPath = path;
-            StatusText = $"DT 저장 완료 - {Path.GetFileName(path)}";
+            StatusText = $"DT save completed - {Path.GetFileName(path)}";
         }
         catch (Exception ex)
         {
@@ -1586,12 +1679,12 @@ public class AppState : ViewModelBase
     // (OnFileNew) LiveRecipeThicknessUm/DiameterMm(RcpViewModel이 입력할 때마다 동기화)로 계산한다.
     // 저장된 CurrentRecipe만 있고 Rcp 화면을 아예 열지 않은 예외적인 경우를 대비해 CurrentRecipe를
     // 보조 폴백으로 둔다. WorkEngine.RunRealAsync/RunSimulatedAsync와 동일하게 PressureOffsetBar=1.0,
-    // 윈도우는 목표압력(SetCellPressure) ±0.5bar를 쓴다. 압력 변화/윈도우 데이터가 부족해 계산이 안 되면
+    // 윈도우는 목표압력(SetCellPressure) ±PressureToleranceBar를 쓴다. 압력 변화/윈도우 데이터가 부족해 계산이 안 되면
     // null을 반환해 raw만 저장한다.
     private ResultRow? TryComputeDtResult(List<DtSaveRow> rows)
     {
-        int thicknessUm = LiveRecipeThicknessUm > 0 ? LiveRecipeThicknessUm : CurrentRecipe?.ThicknessUm ?? 0;
-        int diameterMm = LiveRecipeDiameterMm > 0 ? LiveRecipeDiameterMm : CurrentRecipe?.DiameterMm ?? 0;
+        double thicknessUm = LiveRecipeThicknessUm > 0 ? LiveRecipeThicknessUm : CurrentRecipe?.ThicknessUm ?? 0;
+        double diameterMm = LiveRecipeDiameterMm > 0 ? LiveRecipeDiameterMm : CurrentRecipe?.DiameterMm ?? 0;
         if (thicknessUm <= 0 || diameterMm <= 0) return null;
         try
         {
@@ -1599,8 +1692,7 @@ public class AppState : ViewModelBase
             var t = rows.Select(r => r.No * interval).ToList();
             var p = rows.Select(r => r.PressureBar).ToList();
             double areaM2 = MembraneGeometry.AreaM2(diameterMm);
-            // 사용자 요청 : 계산 윈도우는 SV±10%(비율)가 아니라 SV±0.5bar(절대값).
-            double lo = SetCellPressure - 0.5, hi = SetCellPressure + 0.5;
+            var (lo, hi) = PressureTolerance.WindowAround(SetCellPressure, PressureToleranceBar);
             double cellVolumeDm3 = CurrentRecipe?.CellVolumeDm3 ?? 0.075;
             var calc = CrossoverCalculator.Compute(t, p, areaM2, cellVolumeDm3, thicknessUm, SetTemp, 1.0, lo, hi);
             return new ResultRow
@@ -1690,7 +1782,7 @@ public class AppState : ViewModelBase
     // MainHomeView.xaml.cs가 그릴 때마다 호출해, 축이 늘어나도 모든 점이 같은 기준으로 다시 그려진다.
     public System.Windows.Point ChartPointToPixel(double timeSec, double pressureBar)
     {
-        double x = ChartMaxTimeSec <= 0 ? 0 : Math.Clamp(timeSec / ChartMaxTimeSec, 0, 1) * PlotWidth;
+        double x = ChartMaxTimeSec <= 0 ? 0 : Math.Clamp(timeSec / ChartMaxTimeSec, 0, 1) * ChartPlotWidth;
         double y = PlotHeight - Math.Clamp(pressureBar / ChartMaxPressureBar, 0, 1) * PlotHeight;
         return new System.Windows.Point(x, y);
     }

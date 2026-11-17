@@ -25,18 +25,25 @@ public class HardwareCommunicationService
 
     private ushort _doState; // DO08N 8비트 전체 상태 (레지스터 1개를 통째로 씀)
     private int _arioConsecutiveFailures;
-    private int _rs485ConsecutiveFailures;
+    // 사용자 요청("온도가 망가져도 펌프는 되고, 펌프가 망가져도 온도는 되게") : TM2-22CB와 DM420PR은
+    // 같은 RS-485 버스(같은 COM 포트)를 공유하지만 서로 별개 장치다 - 예전엔 "RS-485 연결됨/안됨"
+    // 하나로만 판단해서, 한쪽 장치가 응답을 안 하면(예: TM2 케이블을 뺌) 3회 연속 실패 판정 후
+    // 버스 전체를 닫아버려 멀쩡한 다른 장치(펌프)까지 명령이 안 나갔다 - 실패 카운터/연결 상태를
+    // 장치별로 따로 추적한다. 물리적으로는 같은 포트를 공유하므로 포트 자체는 공용으로 열고 닫되,
+    // "이 장치가 지금 응답하는가"와 그에 따른 재시도/차단은 완전히 독립적으로 판단한다.
+    private int _tm22cbConsecutiveFailures;
+    private int _dm420prConsecutiveFailures;
     // 사용자 보고(진단 표시줄이 몇 초 간격으로 깜빡임) : 가열 조작량(MV)은 AppState에 sticky하게 보관되는
     // 값이 없어 Poll()의 이번 틱 읽기 결과가 실패하면 바로 "-"로 표시됐다 - PresentTemp/DeviceSv 등
     // 다른 값들처럼 마지막 성공값을 들고 있다가, 실패한 틱에는 이 값을 그대로 보여준다.
     private int? _lastHeatingMv;
     private bool _arioConnected;
-    private bool _rs485Connected;
+    private bool _tm22cbConnected;
+    private bool _dm420prConnected;
     // 사용자 보고 : SV 반영 확인(재시도) 로직이 짧은 시간에 통신을 여러 번 시도하다 우연히 3회 연속
-    // 실패로 집계되면 OnRs485PollFailure가 버스를 닫고 IsRs485Connected=false로 만드는데, 그 이후로는
-    // 재연결 시도가 전혀 없어 앱을 껐다 켜기 전까지 RS-485(온도/펌프) 전체가 영구히 죽어있었다 -
-    // 끊긴 동안 몇 틱(5초)마다 한 번씩 재연결을 시도한다.
-    private int _rs485ReconnectTickCounter;
+    // 실패로 집계되면 장치 연결 상태가 false로 바뀌는데, 그 이후로는 재연결 시도가 전혀 없으면 앱을
+    // 껐다 켜기 전까지 그 장치가 영구히 죽어있었다 - 끊긴 동안 매 틱(500ms, 연결돼 있을 때 값을
+    // 읽어오는 주기와 동일)마다 재연결을 시도한다.
 
     // 사용자 요청 : 구간별 PID 자동전환 - 마지막으로 장치에 적용한 구간 인덱스(같은 구간이면 재전송 안 함).
     private int _lastAppliedZoneIndex = -1;
@@ -88,20 +95,34 @@ public class HardwareCommunicationService
         }
     }
 
-    public bool IsRs485Connected
+    public bool IsTm22cbConnected
     {
-        get => _rs485Connected;
+        get => _tm22cbConnected;
         private set
         {
-            if (_rs485Connected == value) return;
-            _rs485Connected = value;
+            if (_tm22cbConnected == value) return;
+            _tm22cbConnected = value;
             IsConnectedChanged?.Invoke(IsConnected);
         }
     }
 
+    public bool IsDm420prConnected
+    {
+        get => _dm420prConnected;
+        private set
+        {
+            if (_dm420prConnected == value) return;
+            _dm420prConnected = value;
+            IsConnectedChanged?.Invoke(IsConnected);
+        }
+    }
+
+    // 하위 호환 + "RS-485 버스에 뭐라도 살아있는가" 표시용 - 온도/펌프 둘 중 하나라도 연결되면 true.
+    public bool IsRs485Connected => IsTm22cbConnected || IsDm420prConnected;
+
     // WorkEngine/Work Start처럼 "실 하드웨어로 전체 레시피를 자동 진행할 수 있는가"를 판단할 때는
-    // 압력(ARIO)과 온도/펌프(RS-485)가 모두 필요하므로 둘 다 연결된 경우만 true.
-    public bool IsConnected => IsArioConnected && IsRs485Connected;
+    // 압력(ARIO)과 온도(TM2-22CB)/펌프(DM420PR)가 모두 필요하므로 셋 다 연결된 경우만 true.
+    public bool IsConnected => IsArioConnected && IsTm22cbConnected && IsDm420prConnected;
 
     public event Action<bool>? IsConnectedChanged;
 
@@ -122,16 +143,18 @@ public class HardwareCommunicationService
     public async Task<ConnectionResult> TryConnectAsync(IProgress<(double Percent, string Message)>? progress = null)
     {
         bool arioOk = await ConnectArioAsync(progress);
-        var (rsOk, dm420Ok, tmOk, port) = await ConnectRs485Async(progress);
+        var (_, dm420Ok, tmOk, port) = await ConnectRs485Async(progress);
 
         _arioConsecutiveFailures = 0;
-        _rs485ConsecutiveFailures = 0;
+        _tm22cbConsecutiveFailures = 0;
+        _dm420prConsecutiveFailures = 0;
         IsArioConnected = arioOk;
-        IsRs485Connected = rsOk;
+        IsTm22cbConnected = tmOk;
+        IsDm420prConnected = dm420Ok;
         // 사용자 요청 : 시작 시 LED Yellow가 안 켜지는 문제 - AppState 생성자 시점에는 아직 연결이
         // 안 되어 있어 SetDigitalOutput이 무시했던 기본 상태(LedStatus=Yellow 등)를 연결 성공 직후 다시 적용한다.
         if (arioOk) AppState.Instance.SyncDigitalOutputsToHardware();
-        if (arioOk || rsOk) _timer.Start();
+        if (arioOk || dm420Ok || tmOk) _timer.Start();
 
         return new ConnectionResult(arioOk, dm420Ok, tmOk, port);
     }
@@ -156,75 +179,82 @@ public class HardwareCommunicationService
         return false;
     }
 
-    // hwconfig.txt에 저장된 마지막 포트를 먼저 시도하고, 실패하면(또는 저장된 값이 없으면)
-    // 시스템에서 감지되는 COM 포트를 순서대로 찾아 연결한다(최대 hw.md 재시도 횟수만큼).
-    // 새로 찾은 포트는 다음 시작을 위해 hwconfig.txt에 저장한다.
+    // hwconfig.txt에 저장된 마지막 포트를 시도하고(없으면 시스템에서 감지되는 첫 포트), 성공하면 다음
+    // 시작을 위해 hwconfig.txt에 저장한다.
+    // 사용자 요청 : 시작 시 RS-485 대기화면이 길다 - 여러 포트를 돌아가며 hw.md 재시도 정책(3회)만큼
+    // 반복 시도하던 것을, 연결되면(성공 시) 바로 다음 단계로 넘어가는 건 이미 그렇던 대로 두고, 실패하면
+    // 그 자리에서 더 기다리지 않고 한 번만 시도한 뒤 곧바로 포기한다 - 여기서 대기가 길어지면 다른
+    // 시퀀스/명령을 놓칠 수 있다는 지적. 이후 재연결은 이 로딩 단계가 아니라 정상 동작 중
+    // PollRs485()의 5초 주기 재연결 루틴("다음 루틴")에 맡긴다. 포트가 바뀌어 이 재연결도 실패하는
+    // 경우는 DT 화면의 수동 COM 포트 선택(OpenComPortPickerCommand)으로 대응한다.
     private async Task<(bool Opened, bool Dm420Ok, bool Tm22cbOk, string? Port)> ConnectRs485Async(
         IProgress<(double Percent, string Message)>? progress)
     {
-        var candidates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(HwConfig.Rs485ComPort)) candidates.Add(HwConfig.Rs485ComPort);
-        foreach (var p in SerialPort.GetPortNames())
-            if (!candidates.Contains(p)) candidates.Add(p);
-
-        int attempt = 0;
-        foreach (var port in candidates)
+        string port = HwConfig.Rs485ComPort;
+        if (string.IsNullOrWhiteSpace(port))
         {
-            if (attempt >= CommPolicy.RetryCount) break;
-            attempt++;
-            progress?.Report((55, $"Connecting to RS-485 ({port})... ({attempt}/{CommPolicy.RetryCount})"));
+            var detected = SerialPort.GetPortNames();
+            port = detected.Length > 0 ? detected[0] : "";
+        }
+        if (string.IsNullOrWhiteSpace(port))
+        {
+            progress?.Report((90, "RS-485 connection failed - proceeding to next step"));
+            return (false, false, false, null);
+        }
 
-            bool opened = await Task.Run(() =>
-            {
-                try { _bus.Open(port); return true; }
-                catch { return false; }
-            });
-            if (!opened) continue;
+        progress?.Report((55, $"Connecting to RS-485 ({port})..."));
 
-            bool dm420Ok = await Task.Run(() =>
+        bool opened = await Task.Run(() =>
+        {
+            try { _bus.Open(port); return true; }
+            catch { return false; }
+        });
+
+        bool dm420Ok = false, tmOk = false;
+        if (opened)
+        {
+            dm420Ok = await Task.Run(() =>
             {
                 try { _bus.ReadHoldingRegisters(DM420PR_Params.SlaveAddr, DM420PR_Params.REG_JOG_SPEED, 1); return true; }
                 catch { return false; }
             });
             progress?.Report((75, dm420Ok ? "Pump Driver connected" : "Pump Driver not responding"));
 
-            bool tmOk = await Task.Run(() =>
+            tmOk = await Task.Run(() =>
             {
                 // lb_dtTemp가 Poll() 첫 tick(최대 500ms) 전에도 값을 보여주도록 확인 겸 첫 읽기값을 바로 반영한다.
-                // 사용자 요청 : CH1/CH2를 통신 한 번(ReadPresentTempBoth)으로 같이 읽어 둘 다 동시에 반영한다.
                 try
                 {
-                    var (ch1, ch2) = _tm22cb.ReadPresentTempBoth();
-                    AppState.Instance.PresentTemp = ch1;
-                    AppState.Instance.PresentTempCh2 = ch2;
-                    AppState.Instance.Ch2CommStatusText = $"OK ({ch2:0.0})";
+                    // PV를 읽기 전에 CH1 Input Type의 실제 현재값을 캐시해 올바른 스케일로 해석한다.
+                    _tm22cb.RefreshScale();
+                    AppState.Instance.PresentTemp = _tm22cb.ReadPresentTemp();
                     return true;
                 }
                 catch (Exception ex)
                 {
-                    AppState.Instance.Ch2CommStatusText = $"FAIL: {ex.Message}";
+                    AppState.Instance.StatusText = $"Temperature Controller PV read failed: {ex.Message}";
                     return false;
                 }
             });
             progress?.Report((90, tmOk ? "Temperature Controller connected" : "Temperature Controller not responding"));
-
-            if (dm420Ok || tmOk)
-            {
-                if (HwConfig.Rs485ComPort != port)
-                {
-                    HwConfig.Rs485ComPort = port;
-                    HwConfigFile.Save(new HwConfigData
-                    {
-                        ArioIpAddress = HwConfig.ArioIpAddress,
-                        ArioPort = HwConfig.ArioPort,
-                        Rs485ComPort = port,
-                    }, FilePaths.HwConfigPath);
-                }
-                return (true, dm420Ok, tmOk, port);
-            }
-            _bus.Close();
         }
 
+        if (dm420Ok || tmOk)
+        {
+            if (HwConfig.Rs485ComPort != port)
+            {
+                HwConfig.Rs485ComPort = port;
+                HwConfigFile.Save(new HwConfigData
+                {
+                    ArioIpAddress = HwConfig.ArioIpAddress,
+                    ArioPort = HwConfig.ArioPort,
+                    Rs485ComPort = port,
+                }, FilePaths.HwConfigPath);
+            }
+            return (true, dm420Ok, tmOk, port);
+        }
+
+        if (opened) _bus.Close();
         progress?.Report((90, "RS-485 connection failed - proceeding to next step"));
         return (false, false, false, null);
     }
@@ -235,7 +265,8 @@ public class HardwareCommunicationService
         _ario.Disconnect();
         _bus.Close();
         IsArioConnected = false;
-        IsRs485Connected = false;
+        IsTm22cbConnected = false;
+        IsDm420prConnected = false;
     }
 
     // 사용자 보고 : 실행 파일 반응 속도가 느려짐(로딩도 오래 걸리고 클릭해도 몇 초 후에 반응).
@@ -244,43 +275,99 @@ public class HardwareCommunicationService
     // 멈췄다. 최근 온도 상시 감시(과열 시 매 tick TempStop 재전송)와 CH1 출력 상태 읽기가 추가되면서
     // 한 tick에 통신 왕복이 여러 번 겹쳐 문제가 더 심해졌다. 실제 통신(Task.Run)은 백그라운드 스레드에서
     // 하고, AppState 갱신(UI 바인딩 알림 필요)만 await 이후(원래 UI 스레드로 복귀) 처리하도록 분리한다.
-    private bool _pollInFlight;
+    // 사용자 보고 : ARIO(아날로그)와 RS-485를 같은 tick(같은 Task.Run) 안에서 순차로 읽다 보니, RS-485가
+    // 노이즈로 재시도(레지스터당 최대 3회)에 걸려 늦어지면 이미 다 읽어놓은 아날로그 값의 화면 반영까지
+    // 덩달아 늦어지고, 그동안 _pollInFlight 가드 때문에 다음 500ms tick들도 통째로 건너뛰어져 "아날로그
+    // 읽는 게 느리다"로 보였다 - ARIO와 RS-485를 완전히 독립된 폴링(각자 자기 in-flight 가드)으로
+    // 분리해, 한쪽이 느려져도 다른 쪽은 자기 주기대로 계속 갱신되게 한다.
+    private bool _arioPollInFlight;
+    private bool _rs485PollInFlight;
 
-    // ARIO/RS-485는 독립적으로 폴링/장애처리한다 - 한쪽이 끊겨도 다른 쪽 값(예: lb_dtTemp의 PresentTemp)은 계속 갱신된다.
-    private async void Poll()
+    private void Poll()
     {
-        if (_pollInFlight) return; // 이전 tick의 통신이 아직 안 끝났으면 이번 tick은 건너뛴다(중첩 방지).
-        _pollInFlight = true;
+        PollArio();
+        PollRs485();
+    }
+
+    private async void PollArio()
+    {
+        if (_arioPollInFlight) return; // 이전 tick의 통신이 아직 안 끝났으면 이번 tick은 건너뛴다(중첩 방지).
+        if (!IsArioConnected) return;
+        _arioPollInFlight = true;
         try
         {
-            bool pollArio = IsArioConnected;
-            bool pollRs485 = IsRs485Connected;
-
-            // 사용자 보고 : RS-485가 한 번 끊기면(OnRs485PollFailure) 재연결 시도가 전혀 없어 앱을
-            // 재시작하기 전까지 영구히 죽어있었다 - 끊긴 동안 5초(10틱)마다 한 번씩 재연결을 시도한다.
-            bool tryReconnectRs485 = false;
-            if (!pollRs485)
-            {
-                _rs485ReconnectTickCounter++;
-                if (_rs485ReconnectTickCounter >= 10)
-                {
-                    _rs485ReconnectTickCounter = 0;
-                    tryReconnectRs485 = true;
-                }
-            }
-            bool rs485Reconnected = false;
-
             (ushort ch1, ushort ch2)? arioAnalog = null;
             ushort? arioDigital = null;
             Exception? arioEx = null;
+
+            await Task.Run(() =>
+            {
+                try
+                {
+                    arioAnalog = _ario.ReadAnalogInputsRaw();
+                    arioDigital = _ario.ReadDigitalInputsRaw();
+                }
+                catch (Exception ex) { arioEx = ex; }
+            });
+
+            // 여기부터 다시 UI 스레드 - AppState 갱신(및 그에 따른 바인딩 알림)은 여기서만 수행한다.
+            if (arioEx == null && arioAnalog is { } a && arioDigital is { } di)
+            {
+                AppState.Instance.TankPressureRaw = a.ch1;
+                AppState.Instance.CellPressureRaw = a.ch2;
+                AppState.Instance.TankPressure = ArioTcpClient.RawToBar(a.ch1);
+                AppState.Instance.CellPressure = ArioTcpClient.RawToBar(a.ch2);
+
+                // hw.md/sw.md : m_bDI01~03 모두 "on=1, off=0" 동일 규칙(DI04N 사용 예 : bool p1On = (value & MASK_Px) != 0).
+                // WaterOk만 "== 0"으로 반대로 되어 있어 DI03이 배선되지 않아 raw bit가 0(신호 없음)일 때
+                // 오히려 WaterOk=true(OK)로 표시되던 버그를 수정한다(사용자 요청).
+                AppState.Instance.Emg = (di & ARIO.DI04N.MASK_P1) != 0;
+                AppState.Instance.Door = (di & ARIO.DI04N.MASK_P2) != 0;
+                AppState.Instance.WaterOk = (di & ARIO.DI04N.MASK_P3) != 0;
+
+                _arioConsecutiveFailures = 0;
+            }
+            else
+            {
+                OnArioPollFailure();
+            }
+
+            if (!IsArioConnected && !IsRs485Connected) _timer.Stop();
+        }
+        finally
+        {
+            _arioPollInFlight = false;
+        }
+    }
+
+    private async void PollRs485()
+    {
+        if (_rs485PollInFlight) return; // 이전 tick의 통신이 아직 안 끝났으면 이번 tick은 건너뛴다(중첩 방지).
+        _rs485PollInFlight = true;
+        try
+        {
+            // 사용자 요청("온도가 망가져도 펌프는 되고, 펌프가 망가져도 온도는 되게") : TM2-22CB(온도)와
+            // DM420PR(펌프)의 연결 판정/재시도를 완전히 독립적으로 한다. 물리적으로는 같은 RS-485 포트를
+            // 공유하므로 포트 자체는 공용으로 열고 닫지만, "이 장치가 지금 응답하는가"는 장치별로 따로 본다.
+            bool pollTm22cb = IsTm22cbConnected;
+            bool pollDm420pr = IsDm420prConnected;
+
+            // 사용자 요청 : 연결돼 있을 때 값을 읽어오는 주기(500ms)와 똑같이, 끊긴 동안의 재연결
+            // 시도도 매 틱(500ms)마다 한다. 재연결 시도 자체는 아래에서 Task.Run(백그라운드 스레드)으로
+            // 수행하고 _rs485PollInFlight로 중첩만 막으므로, 한 번의 시도가 500ms보다 오래 걸려도(포트
+            // 타임아웃 등) UI 스레드나 ARIO 폴링 등 다른 작업을 기다리게 하지 않는다.
+            bool tryReconnectTm22cb = !pollTm22cb;
+            bool tryReconnectDm420pr = !pollDm420pr;
+
+            bool tm22cbReconnected = false;
+            bool dm420prReconnected = false;
+
             double? presentTemp = null;
-            double? presentTempCh2 = null;
-            bool? heatingOn = null;
-            int? heatingOnRaw = null;
+            bool? ch1Running = null;
+            int? ch1RunStopRaw = null;
             int? deviceSv = null;
             Exception? presentTempEx = null;
-            Exception? presentTempCh2Ex = null;
-            Exception? heatingOnEx = null;
+            Exception? ch1RunStopEx = null;
             Exception? deviceSvEx = null;
             (int OperatingType, int StopMv, int ManualReset)? safeConfigRaw = null;
             Exception? safeConfigEx = null;
@@ -289,37 +376,30 @@ public class HardwareCommunicationService
 
             await Task.Run(() =>
             {
-                if (pollArio)
+                // 장치 둘 다 끊긴 상태에서 포트 자체도 닫혀있으면(OnTm22cbPollFailure/OnDm420prPollFailure가
+                // 둘 다 실패했을 때만 포트를 닫는다) 먼저 한 번만 연다 - 장치별 프로브는 그 다음에 각각 한다.
+                if ((tryReconnectTm22cb || tryReconnectDm420pr) && !_bus.IsOpen)
                 {
-                    try
-                    {
-                        arioAnalog = _ario.ReadAnalogInputsRaw();
-                        arioDigital = _ario.ReadDigitalInputsRaw();
-                    }
-                    catch (Exception ex) { arioEx = ex; }
+                    try { _bus.Open(HwConfig.Rs485ComPort); }
+                    catch { /* 포트 자체를 못 열면 아래 프로브도 전부 실패로 끝남 - 다음 틱에 다시 시도 */ }
                 }
+
                 // 사용자 보고(실기 진단) : PID 구간 오토튜닝 중에도 Poll()이 이 읽기들을 계속 시도하면
                 // RunZoneAutoTuneAsync 자신의 통신과 같은 RS-485 버스를 두고 경쟁해(둘 다 lock으로 직렬화는
                 // 되지만 그만큼 서로 대기시간이 늘어나) 오토튜닝 쪽 요청이 1초 타임아웃을 넘겨버리는
-                // TimeoutException이 실제로 재현됐다 - 오토튜닝 중에는 Poll()이 이 틱의 RS-485 읽기 자체를
-                // 건너뛴다(오토튜닝이 필요한 통신은 전부 자체적으로 한다). 재연결 카운터(_rs485ReconnectTickCounter)는
-                // 실제 연결 여부(IsRs485Connected)만 보고 판단하므로 영향받지 않는다.
-                if (pollRs485 && _zoneAutoTuneCts == null)
+                // TimeoutException이 실제로 재현됐다 - 오토튜닝 중에는 Poll()이 이 틱의 TM2 읽기 자체를
+                // 건너뛴다(오토튜닝이 필요한 통신은 전부 자체적으로 한다).
+                if (pollTm22cb && _zoneAutoTuneCts == null)
                 {
-                    // 사용자 보고 : "TM2 연결이 끊겼다는데 온도값은 계속 읽힌다" - CH1 RUN 상태(Fan 연동용,
-                    // 나중에 추가된 부가 기능)를 온도 읽기와 같은 try 블록에 묶으면, 그게 실패할 때 이미
-                    // 성공한 온도값까지 통째로 버려지고 실패로 집계되어 RS-485 전체가 끊긴 것으로 처리되고
-                    // 버스가 닫혀버렸다 - 온도(CH1+CH2)와 RUN 상태는 독립적으로 시도/집계한다.
-                    // 사용자 요청 : CH1/CH2는 통신 한 번(ReadPresentTempBoth)으로 같이 읽는다 - 예전처럼
-                    // 두 번 따로 읽으면 CH2만 먼저 실패했다가 몇 초 뒤 폴링에서 성공하는 식으로 화면에
-                    // 늦게 반영될 수 있었다.
-                    try { (presentTemp, presentTempCh2) = _tm22cb.ReadPresentTempBoth(); }
-                    catch (Exception ex) { presentTempEx = ex; presentTempCh2Ex = ex; }
-                    // 사용자 요청 : DT 화면 Fan을 CH1 실제 출력(SSR 순간 ON/OFF)이 아니라 CH1 RUN/STOP 상태에
-                    // 연동한다 - RUN 중에는 PID 제어로 출력이 짧은 주기로 켜졌다 꺼졌다 할 수 있는데(순간
-                    // 출력 기준이면 Fan이 그때마다 깜빡임), 실제 팬은 RUN 중 계속 도는 것이 맞다.
-                    try { heatingOnRaw = _tm22cb.ReadRunStop(); heatingOn = heatingOnRaw == TM2_22CB.VAL_RUN; }
-                    catch (Exception ex) { heatingOnEx = ex; }
+                    // 사용자 보고 : "TM2 연결이 끊겼다는데 온도값은 계속 읽힌다" - CH1 RUN 상태를 온도 읽기와
+                    // 같은 try 블록에 묶으면, 그게 실패할 때 이미
+                    // 성공한 온도값까지 통째로 버려지고 실패로 집계되어 TM2가 끊긴 것으로 처리됐다 -
+                    // 온도(CH1)와 RUN 상태는 독립적으로 시도/집계한다.
+                    try { presentTemp = _tm22cb.ReadPresentTemp(); }
+                    catch (Exception ex) { presentTempEx = ex; }
+                    // CH1 RUN/STOP은 상태 표시용으로만 읽는다. 냉각 Fan은 CH1 RUN 상태와 연동하지 않는다.
+                    try { ch1RunStopRaw = _tm22cb.ReadRunStop(); ch1Running = ch1RunStopRaw == TM2_22CB.VAL_RUN; }
+                    catch (Exception ex) { ch1RunStopEx = ex; }
                     try { deviceSv = _tm22cb.ReadCurrentSv(); } // 사용자 요청 : IO 모니터 SV(설정)를 실제 장치값으로 표시
                     catch (Exception ex) { deviceSvEx = ex; }
                     try { safeConfigRaw = _tm22cb.ReadSafeOutputConfig(); }
@@ -334,17 +414,29 @@ public class HardwareCommunicationService
                         catch (Exception ex) { heatingMvEx = ex; }
                     }
                 }
-                else if (tryReconnectRs485)
+                else if (tryReconnectTm22cb && _bus.IsOpen)
                 {
-                    // 사용자 보고 : 재연결 시도. 포트를 다시 열고 실제 응답이 오는지 프로브 읽기로 확인한다 -
-                    // 열기만 성공하고 장치가 응답 안 하면(전원 차단 등) 여전히 끊긴 것으로 봐야 한다.
+                    // 사용자 보고 : 재연결 시도. 실제 응답이 오는지 프로브 읽기로 확인한다 - 포트는 열렸어도
+                    // 장치가 응답 안 하면(케이블 분리, 전원 차단 등) 여전히 끊긴 것으로 봐야 한다.
                     try
                     {
-                        _bus.Open(HwConfig.Rs485ComPort);
+                        // 사용자 요청(히스테리시스 0.5도) : 재연결 때도 Input Type 실제값을 다시 읽어
+                        // 스케일을 갱신해야 한다(재연결 사이 DAQMaster로 값이 바뀌었을 수도 있음).
+                        _tm22cb.RefreshScale();
                         _tm22cb.ReadPresentTemp();
-                        rs485Reconnected = true;
+                        tm22cbReconnected = true;
                     }
-                    catch { try { _bus.Close(); } catch { /* 이미 닫혀있거나 열기 자체가 실패한 경우 - 무시 */ } }
+                    catch { /* 아직 응답 없음 - 다음 틱에 다시 시도 */ }
+                }
+
+                if (tryReconnectDm420pr && _bus.IsOpen)
+                {
+                    try
+                    {
+                        _bus.ReadHoldingRegisters(DM420PR_Params.SlaveAddr, DM420PR_Params.REG_JOG_SPEED, 1);
+                        dm420prReconnected = true;
+                    }
+                    catch { /* 아직 응답 없음 - 다음 틱에 다시 시도 */ }
                 }
 
                 // 사용자 요청(RS-485 이벤트 기반 재설계) : 목표값(_desired*)과 방금 읽은 실제값을 비교해
@@ -354,115 +446,97 @@ public class HardwareCommunicationService
                 // 거치지 않고 장치에 직접 SV/RUN/PID를 쓴다 - 오토튜닝이 진행 중일 때도 이 조정 로직이 계속
                 // 돌면, 오토튜닝이 설정한 값(대표온도/RUN)을 매 틱마다 예전 목표값(예: 시작 시 30도/STOP)으로
                 // 되돌려써서 오토튜닝이 엉뚱한 온도로 진행되거나 RUN 확인 루프가 영원히 STOP만 읽어 멈춘다 -
-                // 오토튜닝 중에는 이 블록 전체를 건너뛴다.
-                if (pollRs485 && _zoneAutoTuneCts == null)
+                // 오토튜닝 중에는 TM2 재조정을 건너뛴다(펌프 재조정은 TM2와 무관하므로 계속한다).
+                if (pollTm22cb && _zoneAutoTuneCts == null)
                 {
-                    int? desiredSv; int? desiredRunStop; (double MlPerMin, bool IsWet, bool Run)? desiredPump;
-                    (double MlPerMin, bool IsWet, bool Run)? lastSentPump;
-                    lock (_reconcileGate) { desiredSv = _desiredSv; desiredRunStop = _desiredRunStop; desiredPump = _desiredPump; lastSentPump = _lastSentPump; }
+                    int? desiredSv; int? desiredRunStop;
+                    lock (_reconcileGate) { desiredSv = _desiredSv; desiredRunStop = _desiredRunStop; }
 
                     if (desiredSv is { } dsv && deviceSvEx == null && deviceSv != dsv) TryWriteSv(dsv);
-                    if (desiredRunStop is { } drs && heatingOnEx == null && heatingOnRaw != drs) TryWriteRunStop(drs);
+                    if (desiredRunStop is { } drs && ch1RunStopEx == null && ch1RunStopRaw != drs) TryWriteRunStop(drs);
                     if (safeConfigEx == null && !SafeConfigOk(safeConfigRaw)) TryWriteSafeConfig();
+                }
+                if (pollDm420pr)
+                {
+                    (double MlPerMin, bool IsWet, bool Run)? desiredPump;
+                    (double MlPerMin, bool IsWet, bool Run)? lastSentPump;
+                    lock (_reconcileGate) { desiredPump = _desiredPump; lastSentPump = _lastSentPump; }
                     if (desiredPump is { } dp && lastSentPump != dp) TryWritePump(dp);
                 }
             });
 
             // 여기부터 다시 UI 스레드 - AppState 갱신(및 그에 따른 바인딩 알림)은 여기서만 수행한다.
-            if (pollArio)
+            if (pollTm22cb && _zoneAutoTuneCts == null)
             {
-                if (arioEx == null && arioAnalog is { } a && arioDigital is { } di)
-                {
-                    AppState.Instance.TankPressureRaw = a.ch1;
-                    AppState.Instance.CellPressureRaw = a.ch2;
-                    AppState.Instance.TankPressure = ArioTcpClient.RawToBar(a.ch1);
-                    AppState.Instance.CellPressure = ArioTcpClient.RawToBar(a.ch2);
-
-                    // hw.md/sw.md : m_bDI01~03 모두 "on=1, off=0" 동일 규칙(DI04N 사용 예 : bool p1On = (value & MASK_Px) != 0).
-                    // WaterOk만 "== 0"으로 반대로 되어 있어 DI03이 배선되지 않아 raw bit가 0(신호 없음)일 때
-                    // 오히려 WaterOk=true(OK)로 표시되던 버그를 수정한다(사용자 요청).
-                    AppState.Instance.Emg = (di & ARIO.DI04N.MASK_P1) != 0;
-                    AppState.Instance.Door = (di & ARIO.DI04N.MASK_P2) != 0;
-                    AppState.Instance.WaterOk = (di & ARIO.DI04N.MASK_P3) != 0;
-
-                    _arioConsecutiveFailures = 0;
-                }
-                else
-                {
-                    OnArioPollFailure();
-                }
-            }
-
-            if (pollRs485 && _zoneAutoTuneCts == null)
-            {
-                // 사용자 보고 : 두 읽기 중 하나만 실패해도 RS-485 전체가 끊긴 걸로 처리되던 문제 수정 -
+                // 사용자 보고 : 두 읽기 중 하나만 실패해도 TM2 전체가 끊긴 걸로 처리되던 문제 수정 -
                 // 각각 독립적으로 반영하고, 최소 하나라도 성공하면 연속 실패 카운트를 리셋한다(장치와
                 // 실제로 통신이 되고 있다는 뜻이므로). 온도 표시(PresentTemp)가 실제 통신 상태를 보여주는
-                // 핵심 값이므로, RUN 상태 읽기 하나만 계속 실패하는 걸로 RS-485 전체를 끊긴 걸로 처리하지 않는다.
+                // 핵심 값이므로, RUN 상태 읽기 하나만 계속 실패하는 걸로 TM2 전체를 끊긴 걸로 처리하지 않는다.
                 bool anySuccess = false;
                 if (presentTempEx == null && presentTemp is { } pv) { AppState.Instance.PresentTemp = pv; anySuccess = true; }
-                if (presentTempCh2Ex == null && presentTempCh2 is { } pv2)
-                {
-                    AppState.Instance.PresentTempCh2 = pv2;
-                    AppState.Instance.Ch2CommStatusText = $"OK ({pv2:0.0})";
-                    anySuccess = true;
-                }
-                else if (presentTempCh2Ex != null)
-                {
-                    // 사용자 보고 : CH2 값이 초기 기동 시 바로 안 읽힘 - 진단을 위해 마지막 오류를 남긴다.
-                    // CH1/CH2를 이제 한 번에 같이 읽으므로(ReadPresentTempBoth) 이 오류는 presentTempEx와 항상 동일하다.
-                    AppState.Instance.Ch2CommStatusText = $"FAIL: {presentTempCh2Ex.Message}";
-                }
-                if (heatingOnEx == null && heatingOn is { } on) { AppState.Instance.IsCh1Running = on; anySuccess = true; }
+                if (ch1RunStopEx == null && ch1Running is { } on) { AppState.Instance.IsCh1Running = on; anySuccess = true; }
                 if (deviceSvEx == null && deviceSv is { } sv) { AppState.Instance.DeviceSv = sv; anySuccess = true; }
                 if (safeConfigEx == null && safeConfigRaw is { } sc) anySuccess = true;
 
                 lock (_reconcileGate)
                 {
-                    if (heatingOnEx == null) _actualRunStopRaw = heatingOnRaw;
+                    if (ch1RunStopEx == null) _actualRunStopRaw = ch1RunStopRaw;
                     if (deviceSvEx == null) _actualSv = deviceSv;
                     if (safeConfigEx == null) _actualSafeConfig = safeConfigRaw;
                 }
 
-                if (anySuccess) _rs485ConsecutiveFailures = 0;
-                else OnRs485PollFailure();
+                if (anySuccess) _tm22cbConsecutiveFailures = 0;
+                else OnTm22cbPollFailure();
 
                 UpdateMismatchAlarms();
 
-                // 사용자 요청 : PID 구간 팝업을 열면(오토튜닝 시작 전이라도) 곧바로 CH1/CH2/SV/RUN/가열출력이
+                // 사용자 요청 : PID 구간 팝업을 열면(오토튜닝 시작 전이라도) 곧바로 CH1/SV/RUN/가열출력이
                 // 보여야 한다 - 오토튜닝 중에는 이 블록 자체가 건너뛰어지므로(위 if 조건), 그때는
                 // RunZoneAutoTuneAsync의 UpdateTuneDiagnostics 호출이 대신 표시줄을 채운다.
                 // 사용자 보고(몇 초 간격으로 값이 "-"로 깜빡임) : 이번 틱의 읽기 결과(presentTemp 등)를
                 // 그대로 썼더니, RS-485 순간 오류(이 장비에서 정상적으로 가끔 발생 - 코드 전체가 재시도
                 // 구조인 이유) 한 번만으로도 그 값이 "-"로 표시됐다 - 위에서 이미 갱신한 sticky한
-                // AppState 값(PresentTemp/PresentTempCh2/DeviceSv/IsCh1Running, 실패한 틱엔 마지막
+                // AppState 값(PresentTemp/DeviceSv/IsCh1Running, 실패한 틱엔 마지막
                 // 성공값을 그대로 유지)과 _lastHeatingMv를 그대로 써서 DT 화면 다른 값들과 동일하게
                 // 순간 오류에 깜빡이지 않게 한다.
                 if (heatingMvEx == null && heatingMv is { } mvv) _lastHeatingMv = mvv;
                 if (AppState.Instance.PidZonesVisible)
                 {
                     string ch1Str = AppState.Instance.PresentTemp.ToString("0.0");
-                    string ch2Str = AppState.Instance.PresentTempCh2.ToString("0.0");
                     string svStr = AppState.Instance.DeviceSv?.ToString() ?? "-";
                     string runStr = AppState.Instance.IsCh1Running ? "ON" : "OFF";
                     string mvStr = _lastHeatingMv?.ToString() ?? "-";
                     AppState.Instance.TuneDiagnosticsText =
-                        $"CH1 {ch1Str}℃  |  CH2 {ch2Str}℃  |  SV {svStr}℃  |  RUN {runStr}  |  가열출력 {mvStr}%  |  오토튜닝 대기";
+                        $"CH1 {ch1Str}℃  |  SV {svStr}℃  |  RUN {runStr}  |  가열출력 {mvStr}%  |  오토튜닝 대기";
                 }
             }
-            else if (tryReconnectRs485 && rs485Reconnected)
+            else if (tryReconnectTm22cb && tm22cbReconnected)
             {
                 // 사용자 보고 : 재연결 성공 - 다음 tick부터는 위 정상 폴링 경로로 값이 다시 갱신된다.
-                _rs485ConsecutiveFailures = 0;
-                IsRs485Connected = true;
-                AppState.Instance.StatusText = "RS-485(온도/펌프) 통신이 복구되었습니다.";
+                _tm22cbConsecutiveFailures = 0;
+                IsTm22cbConnected = true;
+                AppState.Instance.StatusText = "TM2-22CB (temperature) communication recovered.";
+            }
+
+            if (tryReconnectDm420pr && dm420prReconnected)
+            {
+                _dm420prConsecutiveFailures = 0;
+                IsDm420prConnected = true;
+                AppState.Instance.StatusText = "DM420PR (pump) communication recovered.";
+            }
+
+            // 사용자 요청 : 온도/펌프가 둘 다 끊긴 경우에만 포트를 닫는다 - 하나라도 살아있으면 포트를
+            // 계속 열어둬서(다음 틱마다 재사용) 살아있는 쪽 통신이 방해받지 않게 한다.
+            if (!IsTm22cbConnected && !IsDm420prConnected && _bus.IsOpen)
+            {
+                try { _bus.Close(); } catch { /* 이미 닫혀있는 경우 - 무시 */ }
             }
 
             if (!IsArioConnected && !IsRs485Connected) _timer.Stop();
         }
         finally
         {
-            _pollInFlight = false;
+            _rs485PollInFlight = false;
         }
     }
 
@@ -474,13 +548,13 @@ public class HardwareCommunicationService
         lock (_reconcileGate)
         {
             CheckMismatchAlarm(ref _svMismatchSince, ref _svAlarmRaised,
-                _desiredSv is { } d1 && _actualSv != d1, "온도 설정값(SV)");
+                _desiredSv is { } d1 && _actualSv != d1, "Temperature setpoint (SV)");
             CheckMismatchAlarm(ref _runStopMismatchSince, ref _runStopAlarmRaised,
                 _desiredRunStop is { } d2 && _actualRunStopRaw != d2, "RUN/STOP");
             CheckMismatchAlarm(ref _safeConfigMismatchSince, ref _safeConfigAlarmRaised,
-                !SafeConfigOk(_actualSafeConfig), "안전설정(Operating Type/Stop MV/Manual Reset)");
+                !SafeConfigOk(_actualSafeConfig), "Safe config (Operating Type/Stop MV/Manual Reset)");
             CheckMismatchAlarm(ref _pumpMismatchSince, ref _pumpAlarmRaised,
-                _desiredPump is { } d3 && _lastSentPump != d3, "펌프");
+                _desiredPump is { } d3 && _lastSentPump != d3, "Pump");
         }
     }
 
@@ -491,8 +565,8 @@ public class HardwareCommunicationService
         if (ShouldRaiseAlarm(since, DateTime.Now, alarmRaised, MismatchAlarmThreshold))
         {
             MeasurementRepository.InsertAlarm(null, "CONFIG_MISMATCH",
-                $"{label}이(가) {MismatchAlarmThreshold.TotalSeconds:0}초 넘게 장치에 반영되지 않고 있습니다(계속 재시도 중).");
-            AppState.Instance.StatusText = $"[알람] {label} 반영 지연 - 계속 재시도 중";
+                $"{label} has not been applied to the device for over {MismatchAlarmThreshold.TotalSeconds:0}s (still retrying).");
+            AppState.Instance.StatusText = $"[ALARM] {label} apply delayed - still retrying";
             alarmRaised = true;
         }
     }
@@ -508,16 +582,26 @@ public class HardwareCommunicationService
         _ario.Disconnect();
     }
 
-    private void OnRs485PollFailure()
+    // 사용자 요청("온도가 망가져도 펌프는 되고, 펌프가 망가져도 온도는 되게") : TM2/DM420PR 실패를
+    // 각각 따로 집계한다 - 어느 한쪽이 3회 연속 실패해도 다른 쪽 명령/폴링은 계속된다. 포트 자체는
+    // 여기서 닫지 않는다(PollRs485가 "둘 다 끊겼을 때만" 닫는다) - 살아있는 다른 장치가 계속 그 포트를
+    // 써야 하기 때문이다.
+    private void OnTm22cbPollFailure()
     {
-        _rs485ConsecutiveFailures++;
-        if (_rs485ConsecutiveFailures < CommPolicy.RetryCount) return;
+        _tm22cbConsecutiveFailures++;
+        if (_tm22cbConsecutiveFailures < CommPolicy.RetryCount) return;
 
-        IsRs485Connected = false;
-        MeasurementRepository.InsertAlarm(null, "COMM_FAIL", "RS-485(TM2-22CB/DM420PR) 통신 3회 재시도 실패로 단절 처리됨");
-        // sw.md "일시정지/비상정지 공통 안전동작" : 작업 중이었다면 온도/펌프 정지까지 호출해야 하나,
-        // 실하드웨어 Work Start 실행 경로가 아직 없어 여기서는 통신 자원 정리만 수행한다.
-        _bus.Close();
+        IsTm22cbConnected = false;
+        MeasurementRepository.InsertAlarm(null, "COMM_FAIL", "TM2-22CB(온도컨트롤러) 통신 3회 재시도 실패로 단절 처리됨");
+    }
+
+    private void OnDm420prPollFailure()
+    {
+        _dm420prConsecutiveFailures++;
+        if (_dm420prConsecutiveFailures < CommPolicy.RetryCount) return;
+
+        IsDm420prConnected = false;
+        MeasurementRepository.InsertAlarm(null, "COMM_FAIL", "DM420PR(펌프 드라이버) 통신 3회 재시도 실패로 단절 처리됨");
     }
 
     // --- 수동 제어 (userC_DT) : 각 장치가 실제로 물려 있는 버스 기준으로 게이트한다(ARIO/RS-485 상호 독립).
@@ -563,7 +647,7 @@ public class HardwareCommunicationService
         // 멈춘다 - 그대로 두면 장치가 튜닝 루틴을 돌리는 도중에 SetTemp(30)/TempStop()이 끼어들고,
         // 앱이 사라진 뒤에도 AUTO_TUNING_EXECUTE가 켜진 채로 컨트롤러에 남을 수 있다.
         CancelZoneAutoTune();
-        if (IsRs485Connected)
+        if (IsTm22cbConnected)
         {
             try { _tm22cb.StopAutoTuning(); } catch { /* 종료 경로 - 실패해도 이후 단계는 계속 진행 */ }
         }
@@ -577,14 +661,11 @@ public class HardwareCommunicationService
         TempStop();
         AppState.Instance.IsTempRunning = false; // DT 화면 토글도 실제 상태와 맞춘다(사용자 보고 : 토글이 ON으로 남아있어 혼동).
 
-        // 사용자 요청 : 종료 시 펌프를 Dry 방향 10ml/m으로 5초 동작시켜(WorkEngine.RunPumpPurgeAsync와
+        // 사용자 요청 : 종료 시 펌프를 Dry 방향 23ml/m으로 10초 동작시켜(WorkEngine.RunPumpPurgeAsync와
         // 같은 취지 - 습윤 경로에 남아있을 수 있는 액체 정리) 그대로 정지한다.
-        // 사용자 보고 : 종료 시 펌프가 10ml/min이 아니라 20 이상으로 빠르게 도는 것처럼 보였다 - 원인은
-        // 계산 오류가 아니라 이 값 자체가 30ml/m으로 설정되어 있었기 때문. 작업중 Stop 퍼지(10ml/m·1분)와
-        // 속도를 통일하고, 지속시간(5초)은 종료 지연을 늘리지 않도록 그대로 유지한다.
         progress?.Report((20, "Running pump (dry mode)..."));
-        SetPump(10, false);
-        Thread.Sleep(5000);
+        SetPump(23, false);
+        Thread.Sleep(10000);
 
         progress?.Report((30, "Stopping pump..."));
         PumpStop();
@@ -629,15 +710,15 @@ public class HardwareCommunicationService
         // Poll()이 다음 틱에 알아서 조정한다).
         int target = Math.Clamp((int)Math.Round(tempC), 30, 80);
         lock (_reconcileGate) { _desiredSv = target; }
-        if (!IsRs485Connected) return;
+        if (!IsTm22cbConnected) return;
         ApplyPidZoneIfNeeded(tempC);
         TryWriteSv(target);
     }
 
     private void TryWriteSv(int target)
     {
-        try { _tm22cb.SetTemp(target); _rs485ConsecutiveFailures = 0; }
-        catch { OnRs485PollFailure(); }
+        try { _tm22cb.SetTemp(target); _tm22cbConsecutiveFailures = 0; }
+        catch { OnTm22cbPollFailure(); }
     }
 
     // 사용자 요청 : 목표온도가 바뀔 때(레시피 블록/DT 화면 수동 설정/ApplySafetyStop·PrepareForShutdown의
@@ -657,15 +738,15 @@ public class HardwareCommunicationService
             Thread.Sleep(200);
             _tm22cb.WriteHeatingPid(zone.ProportionalBandRaw, zone.IntegralTimeSec, zone.DerivationTimeSec);
             _lastAppliedZoneIndex = idx;
-            _rs485ConsecutiveFailures = 0;
+            _tm22cbConsecutiveFailures = 0;
         }
-        catch { OnRs485PollFailure(); } // 실패 시 _lastAppliedZoneIndex를 갱신하지 않아 다음 SetTemp 때 재시도된다.
+        catch { OnTm22cbPollFailure(); } // 실패 시 _lastAppliedZoneIndex를 갱신하지 않아 다음 SetTemp 때 재시도된다.
     }
 
     private void TryWriteSafeConfig()
     {
-        try { _tm22cb.EnsureSafeOutputConfig(); _rs485ConsecutiveFailures = 0; }
-        catch { OnRs485PollFailure(); }
+        try { _tm22cb.EnsureSafeOutputConfig(); _tm22cbConsecutiveFailures = 0; }
+        catch { OnTm22cbPollFailure(); }
     }
 
     public bool IsSafeConfigApplied() { lock (_reconcileGate) return SafeConfigOk(_actualSafeConfig); }
@@ -678,16 +759,16 @@ public class HardwareCommunicationService
     // 중요한 단서다 - 뭉뚱그려 null을 반환하지 않고 실제 예외 종류/메시지를 그대로 화면에 보여준다.
     public string ReadAllTempCh1ParametersReport()
     {
-        if (!IsRs485Connected) return "읽기 실패 (IsRs485Connected=false - RS-485 연결이 끊긴 상태로 기록되어 있음)";
+        if (!IsTm22cbConnected) return "읽기 실패 (IsTm22cbConnected=false - TM2-22CB 연결이 끊긴 상태로 기록되어 있음)";
         try
         {
             var v = _tm22cb.ReadAllCh1ParametersReport();
-            _rs485ConsecutiveFailures = 0;
+            _tm22cbConsecutiveFailures = 0;
             return v;
         }
         catch (Exception ex)
         {
-            OnRs485PollFailure();
+            OnTm22cbPollFailure();
             return $"읽기 실패 (예외 발생 : {ex.GetType().Name} - {ex.Message})";
         }
     }
@@ -698,14 +779,14 @@ public class HardwareCommunicationService
     private void SetDesiredRunStop(int target)
     {
         lock (_reconcileGate) { _desiredRunStop = target; }
-        if (!IsRs485Connected) return;
+        if (!IsTm22cbConnected) return;
         TryWriteRunStop(target);
     }
 
     private void TryWriteRunStop(int target)
     {
-        try { if (target == TM2_22CB.VAL_RUN) _tm22cb.Run(); else _tm22cb.Stop(); _rs485ConsecutiveFailures = 0; }
-        catch { OnRs485PollFailure(); }
+        try { if (target == TM2_22CB.VAL_RUN) _tm22cb.Run(); else _tm22cb.Stop(); _tm22cbConsecutiveFailures = 0; }
+        catch { OnTm22cbPollFailure(); }
     }
 
     public bool IsSvApplied(int targetSv) { lock (_reconcileGate) return _actualSv == targetSv; }
@@ -715,7 +796,7 @@ public class HardwareCommunicationService
     {
         var target = (mlPerMin, isWet, Run: true);
         lock (_reconcileGate) { _desiredPump = target; }
-        if (!IsRs485Connected) return;
+        if (!IsDm420prConnected) return;
         TryWritePump(target);
     }
 
@@ -727,19 +808,43 @@ public class HardwareCommunicationService
             target = _desiredPump is { } p ? (p.MlPerMin, p.IsWet, false) : (0, false, false);
             _desiredPump = target;
         }
-        if (!IsRs485Connected) return;
+        if (!IsDm420prConnected) return;
         TryWritePump(target);
     }
 
+    // 사용자 보고 : Dry->Wet 전환 등 펌프를 "처음" 켜는 순간에만 소리가 난다 - 이 최초 호출(SetPump/
+    // WorkEngine의 조기 펌프 기동)과 Poll()의 500ms 조정 루프가 같은 목표값을 동시에 감지해, 서로 다른
+    // 스레드에서 각각 Dm420prClient.SetSpeed()(레지스터 3개를 순서대로 쓰는, 원자적이지 않은 시퀀스)를
+    // 동시에 호출할 수 있었다. _lastSentPump는 SetSpeed()가 끝난 뒤에야 갱신되므로, 그 사이(RS-485
+    // 왕복 수백ms) Poll()이 여전히 "아직 안 보냈다"고 보고 똑같은 목표로 또 SetSpeed()를 호출 - 두
+    // 호출의 레지스터 쓰기 3개씩이 뒤섞이는 것을 막는다.
+    // 이제 펌프 명령 실행 전체를 전용 락(_pumpCommandGate)으로 감싸 동시 실행을 막고, 락을 잡은 뒤
+    // 목표가 이미 반영되어 있으면(다른 스레드가 먼저 끝냄) 그대로 반환해 중복 전송 자체를 없앤다.
+    private readonly object _pumpCommandGate = new();
+
     private void TryWritePump((double MlPerMin, bool IsWet, bool Run) target)
     {
-        try
+        lock (_pumpCommandGate)
         {
-            if (target.Run) _dm420pr.SetSpeed(target.MlPerMin, target.IsWet); else _dm420pr.Stop();
-            lock (_reconcileGate) { _lastSentPump = target; }
-            _rs485ConsecutiveFailures = 0;
+            lock (_reconcileGate)
+            {
+                if (_lastSentPump == target) return;
+            }
+            try
+            {
+                if (target.Run)
+                {
+                    _dm420pr.SetSpeed(target.MlPerMin, target.IsWet);
+                }
+                else
+                {
+                    _dm420pr.Stop();
+                }
+                lock (_reconcileGate) { _lastSentPump = target; }
+                _dm420prConsecutiveFailures = 0;
+            }
+            catch { OnDm420prPollFailure(); }
         }
-        catch { OnRs485PollFailure(); }
     }
 
     public bool IsPumpApplied() { lock (_reconcileGate) return _lastSentPump == _desiredPump; }
@@ -781,7 +886,7 @@ public class HardwareCommunicationService
     //    UI 스레드에서 직접 블로킹 I/O를 하면 최대 1초씩 화면이 멈춘다 - 와 동일한 이유).
     public async Task<(bool Success, string Message)> RunZoneAutoTuneAsync(int zoneIndex, IProgress<string>? progress)
     {
-        if (!IsRs485Connected) return (false, "RS-485가 연결되어 있지 않습니다.");
+        if (!IsTm22cbConnected) return (false, "TM2-22CB(온도컨트롤러)가 연결되어 있지 않습니다.");
         if (zoneIndex < 0 || zoneIndex >= PidZoneSchedule.Zones.Length) return (false, "잘못된 구간 번호입니다.");
         if (_zoneAutoTuneCts != null) return (false, "이미 다른 구간의 오토튜닝이 진행 중입니다.");
 
@@ -835,7 +940,7 @@ public class HardwareCommunicationService
             // 사용자 보고(실시간 진단 표시줄이 비어 보임) : 안전설정/RUN 확인 단계에서 오래 머무르면
             // 표시줄이 계속 비어 있었다 - 이 단계에 들어서자마자 한 번 갱신해 튜닝 시작 직후 값을 보여준다.
             // 사용자 보고(전체 구간 튜닝 실패 - TimeoutException) : 처음에는 이 루프들의 반복마다(300ms/
-            // 800ms 주기로) 갱신을 걸었더니 CH1/CH2/SV/RUN/가열출력을 읽는 통신 4건이 매 반복 추가되어
+            // 800ms 주기로) 갱신을 걸었더니 CH1/SV/RUN/가열출력을 읽는 통신 4건이 매 반복 추가되어
             // RS-485 버스가 밀렸고, 바로 다음 "PID 스냅샷 읽기" 단계가 타임아웃으로 실패했다 - 루프
             // 반복마다가 아니라 각 단계 진입 시 한 번만 갱신한다.
             await Task.Run(() => UpdateTuneDiagnostics(0), ct);
@@ -980,6 +1085,9 @@ public class HardwareCommunicationService
                     zone.DerivationTimeSec = d;
                     // 방금 튜닝된 값이 이미 장치에 반영된 상태이므로 다음 SetTemp에서 중복 전송하지 않는다.
                     _lastAppliedZoneIndex = zoneIndex;
+                    // 사용자 보고 : 오토튜닝이 성공으로 끝났는데도 DT 화면에 히터가 계속 ON으로 표시됐다 -
+                    // 다른 모든 종료 경로(실패/타임아웃/취소)와 동일하게 성공 시에도 히터를 끈다.
+                    await StopHeaterAsync();
                     progress?.Report("오토튜닝 완료");
                     return (true, "오토튜닝이 완료되어 이 구간에 저장했습니다.");
                 }
@@ -1001,10 +1109,11 @@ public class HardwareCommunicationService
         catch (Exception ex)
         {
             // 이 메서드 내 다른 하드웨어 호출이 실패해도 다른 public 메서드와 같은 규칙(예외를 밖으로
-            // 내보내지 않고 OnRs485PollFailure로 집계)을 지킨다.
+            // 내보내지 않고 OnTm22cbPollFailure로 집계)을 지킨다 - 오토튜닝은 TM2(온도)만 다루므로 펌프
+            // 연결 상태에는 영향을 주지 않는다.
             // 사용자 보고(실기 진단) : "통신 오류"로만 뭉뚱그리면 원인을 못 좁힌다 - ReadAllTempCh1ParametersReport와
             // 같은 방식으로 실제 예외 종류/메시지를 그대로 보여준다(임시 진단용 - 원인 파악되면 되돌려도 됨).
-            OnRs485PollFailure();
+            OnTm22cbPollFailure();
             await RestorePreTunePidAsync();
             await StopHeaterAsync();
             return (false, $"통신 오류로 오토튜닝이 중단되었습니다. [{currentStep} 단계] (예외 발생 : {ex.GetType().Name} - {ex.Message})");
@@ -1018,7 +1127,7 @@ public class HardwareCommunicationService
     public void CancelZoneAutoTune() => _zoneAutoTuneCts?.Cancel();
 
     // 사용자 요청 : 오토튜닝 중에는 Poll()이 쉬어서 DT 화면 평소 실시간 표시가 멈추므로, 오토튜닝이 이미
-    // 쥐고 있는 통신으로 직접 CH1/CH2 온도·SV·RUN 여부·가열 조작량·오토튜닝 상태를 읽어 보여준다. 이
+    // 쥐고 있는 통신으로 직접 CH1 온도·SV·RUN 여부·가열 조작량·오토튜닝 상태를 읽어 보여준다. 이
     // 메서드 자체도 블로킹 RS-485 읽기라 반드시 Task.Run 델리게이트 안에서만 호출한다. 실패해도(순간
     // 통신 오류) 튜닝 자체를 막지 않도록 예외를 여기서 삼킨다 - 다음 주기에 다시 시도된다.
     // 사용자 보고(실기 진단 : 온도가 실제로 오르는데 표시줄이 멈춰있음) : 이 메서드가 Task.Run 델리게이트
@@ -1030,12 +1139,12 @@ public class HardwareCommunicationService
     {
         try
         {
-            var (ch1, ch2) = _tm22cb.ReadPresentTempBoth();
+            double ch1 = _tm22cb.ReadPresentTemp();
             int sv = _tm22cb.ReadCurrentSv();
             int runStop = _tm22cb.ReadRunStop();
             int heatingMv = _tm22cb.ReadHeatingMv();
             string text =
-                $"CH1 {ch1:0.0}℃  |  CH2 {ch2:0.0}℃  |  SV {sv}℃  |  RUN {(runStop == TM2_22CB.VAL_RUN ? "ON" : "OFF")}  |  가열출력 {heatingMv}%  |  오토튜닝 {(autoTuningExecute == 1 ? "진행중" : "대기")}";
+                $"CH1 {ch1:0.0}℃  |  SV {sv}℃  |  RUN {(runStop == TM2_22CB.VAL_RUN ? "ON" : "OFF")}  |  가열출력 {heatingMv}%  |  오토튜닝 {(autoTuningExecute == 1 ? "진행중" : "대기")}";
             _timer.Dispatcher.BeginInvoke(() => AppState.Instance.TuneDiagnosticsText = text);
         }
         catch { /* 진단 표시 실패는 튜닝 자체에 영향 주지 않는다 */ }

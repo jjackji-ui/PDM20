@@ -139,6 +139,7 @@
                 Canvas.Left="695" Canvas.Top="20" Width="48" Height="44"
                 Background="Transparent" BorderThickness="0"
                 Opacity="{Binding GasAutoModeOpacity}"
+                Visibility="Collapsed"
                 ToolTip="가스 Auto 모드"
                 Command="{Binding ToggleGasAutoModeCommand}">
             <Image Source="/img/Auto.png" Stretch="Uniform"/>
@@ -239,7 +240,7 @@
         <!-- 사용자 요청 : 가스 Auto 모드가 켜져 있을 때만 편집 가능하다. -->
         <Button AutomationProperties.AutomationId="TbDtTP" Canvas.Left="661" Canvas.Top="304" Width="51" Height="28"
                 Content="{Binding TankPDisplayText}" Background="White" BorderBrush="#B7C2D9" BorderThickness="1" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
-                HorizontalContentAlignment="Right" Padding="5,0" IsEnabled="{Binding GasAutoMode}"
+                HorizontalContentAlignment="Right" Padding="5,0" IsEnabled="{Binding GasAutoMode}" Visibility="Collapsed"
                 FocusVisualStyle="{x:Null}" Command="{Binding OpenTankPKeypadCommand}"/>
 
         <!-- lb_dtCP(PV) / tb_dtCP(SV) : 좌표(769,349)/(849,349) - 18px, 원래(869)보다 왼쪽으로 20px 이동.
@@ -252,17 +253,13 @@
         <!-- 사용자 요청 : 가스 Auto 모드가 켜져 있을 때만 편집 가능하다. -->
         <Button AutomationProperties.AutomationId="TbDtCP" Canvas.Left="849" Canvas.Top="349" Width="51" Height="28"
                 Content="{Binding CellPDisplayText}" Background="White" BorderBrush="#B7C2D9" BorderThickness="1" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
-                HorizontalContentAlignment="Right" Padding="5,0" IsEnabled="{Binding GasAutoMode}"
+                HorizontalContentAlignment="Right" Padding="5,0" IsEnabled="{Binding GasAutoMode}" Visibility="Collapsed"
                 FocusVisualStyle="{x:Null}" Command="{Binding OpenCellPKeypadCommand}"/>
 
         <!-- lb_dtTemp(PV) : 좌표(459,416) - 박스(테두리) 없이 라벨 형태로, 값 뒤에 ℃ 표시(사용자 요청).
              10px 오른쪽 이동 후 사용자 요청으로 다시 10px 왼쪽 이동(원위치). -->
         <TextBlock Text="{Binding PresentTemp, StringFormat={}{0:0}℃}" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
                    Canvas.Left="459" Canvas.Top="416" Width="41" Height="28" TextAlignment="Right" VerticalAlignment="Center"/>
-        <!-- 사용자 요청 : TM2-22CB CH2에 추가로 연결한 온도 센서(모니터링 전용) 값을 배경 도면의 아이콘
-             위(좌표 약 540~645,468~555)에 CH1(lb_dtTemp)과 동일한 형식으로 표시한다. -->
-        <TextBlock Text="{Binding PresentTempCh2, StringFormat={}{0:0}℃}" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
-                   Canvas.Left="560" Canvas.Top="483" Width="65" Height="28" TextAlignment="Center" VerticalAlignment="Center"/>
         <!-- tb_dtTemp(SV, 클릭시 key_pad) : 좌표(524,416) - 18px, 양의 정수(30~80)만 입력. 사용자 요청으로 5px 왼쪽 이동 -->
         <Button AutomationProperties.AutomationId="TbDtTemp" Canvas.Left="524" Canvas.Top="413" Width="51" Height="28"
                 Content="{Binding TempDisplayText}" Background="White" BorderBrush="#B7C2D9" BorderThickness="1" FontSize="18" FontWeight="Bold" Foreground="#2255AA"
@@ -574,13 +571,6 @@
                                             <TextBlock Text="PV(현재)" Style="{StaticResource IoChannelLabel}"/>
                                             <TextBlock Text="{Binding PresentTemp, StringFormat={}{0:0.0}℃}" FontSize="16" FontWeight="Bold" Foreground="#2255AA" HorizontalAlignment="Center"/>
                                         </StackPanel>
-                                        <!-- 사용자 보고 : CH2(W-Tank) 값이 초기 기동 시 바로 안 읽힘 - 진단용으로 값과
-                                             마지막 통신 결과(성공/실패 사유)를 함께 보여준다. -->
-                                        <StackPanel Margin="0,0,16,0">
-                                            <TextBlock Text="PV(CH2)" Style="{StaticResource IoChannelLabel}"/>
-                                            <TextBlock Text="{Binding PresentTempCh2, StringFormat={}{0:0.0}℃}" FontSize="16" FontWeight="Bold" Foreground="#2255AA" HorizontalAlignment="Center"/>
-                                            <TextBlock Text="{Binding Ch2CommStatusText}" FontSize="10" Foreground="#999999" HorizontalAlignment="Center"/>
-                                        </StackPanel>
                                         <StackPanel Margin="0,0,16,0">
                                             <TextBlock Text="SV(설정)" Style="{StaticResource IoChannelLabel}"/>
                                             <Button Width="60" Height="28" Content="{Binding DeviceSvDisplayText}"
@@ -677,7 +667,7 @@
                                 Background="#CC3333" Foreground="White" BorderThickness="0"
                                 Command="{Binding CancelAllZonesTuneCommand}"/>
                     </StackPanel>
-                    <!-- 사용자 요청 : 팝업을 여는 순간부터 CH1/CH2 온도·SV·RUN·가열출력·오토튜닝 상태를 계속
+                    <!-- 사용자 요청 : 팝업을 여는 순간부터 CH1 온도·SV·RUN·가열출력·오토튜닝 상태를 계속
                          보여준다 - 오토튜닝 중에는 Poll()이 통신을 쉬므로 RunZoneAutoTuneAsync 자신이,
                          아닐 때는 Poll()이 이미 읽은 값을 그대로 이 표시줄에 채운다(HardwareCommunicationService.Poll 참고). -->
                     <Border DockPanel.Dock="Top" Background="#F5F5F5" BorderBrush="#DDDDDD" BorderThickness="1"

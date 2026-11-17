@@ -21,7 +21,7 @@ public static class ARIO
         public const ushort REG_CH2 = 0x07D1; // Modicon 302002 : Channel 2 측정값 (16bit, R, FC04)
 
         public const double PressureAt4mA_bar = 0.0;
-        public const double PressureAt20mA_bar = 16.0;
+        public const double PressureAt20mA_bar = 10.0;
 
         // MTO-ARIOCMTU1 매뉴얼 4.2.1 예시("채널1에 10.000V 입력 시 raw ≈ 0x270D = 10,000") 기준 :
         // 이 제조사 아날로그 모듈은 raw = 물리량 x 1000 방식을 쓴다. AI02C2는 전류(mA) 입력이므로
@@ -55,7 +55,7 @@ public static class ARIO
     }
 }
 
-// 2. TM2-22CB (Autonics 온도조절기, Modbus RTU) - CH1은 히터 제어(SV/RUN/STOP), CH2는 온도 센서 모니터링(PV만 읽음, 제어 없음)
+// 2. TM2-22CB (Autonics 온도조절기, Modbus RTU) - CH1 온도 제어
 public static class TM2_22CB
 {
     public const int BaudRate = 9600;
@@ -74,6 +74,20 @@ public static class TM2_22CB
     public const ushort VAL_MANUAL = 1;
     public const ushort VAL_MULTI_SV_0 = 0;
     public const ushort VAL_OPERATING_TYPE_HEATING = 0; // CH1 Operating Type : 0=Heating, 1=Cooling, 2=Heating&Cooling
+
+    // 사용자 요청 : 가열측 히스테리시스(REG_HEATING_ON_HYSTERESIS)를 0.5도로 낮추고 싶다는 요청 -
+    // 이 값의 소수점 자리는 CH1 Input Type(H/L)에 종속된다(사용자 매뉴얼 MCT-TMU1 6.1.1절) : K(CA).H
+    // (정수, 현재 출하 설정)에서는 1~100(정수)만 가능해 최솟값이 1이고, K(CA).L(소수점 1자리)에서는
+    // 0.1~100.0까지 가능하다. K(CA).L의 코드값 1은 실기로 확인됨(전환 후 REG_INPUT_TYPE 읽으면 1) -
+    // 전환 시 장치가 Hysteresis 등 기존 값을 새 스케일로 자동 환산해준다(예: raw 2(H, 2도) ->
+    // raw 20(L, 2.0도), 값 자체는 유지됨 - SV/SV Low·High Limit만 매뉴얼 6.1.2절 Note대로 초기화됨).
+    // 사용자가 DAQMaster로 Input Type을 직접 한 번 바꾸고, Hysteresis는 raw 5(=0.5도)로 한 번
+    // 직접 써서(스크립트로 적용, 실기 확인 완료) 맞췄다(둘 다 한 번 설정하면 바뀌지 않는 값이라 앱이
+    // 매번 재확인/재적용할 필요는 없다는 사용자 판단) - Tm22cbClient는 연결 시 이 레지스터의 실제
+    // 현재값만 읽어(RefreshScale) 그에 맞는 스케일(×10/÷10)로 SV/PV를 해석한다. 이 읽기 자체는
+    // 쓰기가 아니라 매번 해도 부담이 없고, SV 쓰기(SetTemp)가 실제 장치 모드와 다른 스케일로 나가
+    // 10배 온도가 잘못 들어가는 걸 막아주므로 유지한다.
+    public const ushort VAL_INPUT_TYPE_K_CA_L = 1;
 
     // 레지스터 주소 출처 : ref/MWA-TMC1-V2.2-KO_W.pdf(통신 매뉴얼) 3.4절, TM2 컬럼 기준.
     // 사용자 요청 : CH1의 모든 파라미터를 진단용으로 한 번에 읽기 위해 문서에 나온 CH1 레지스터를
@@ -140,11 +154,6 @@ public static class TM2_22CB
         public const ushort REG_PV = 0x03E8; // 301001 (FC04, Input Register) : 현재 측정값(PV)
     }
 
-    // 사용자 요청 : CH2에 온도 센서를 추가로 연결했다 - CH2는 제어(SV/RUN/STOP) 없이 PV(현재 측정값)만
-    // 읽어 모니터링용으로 쓴다. 매뉴얼 3.3절 : CH2 그룹은 CH1과 동일 구성으로 6레지스터(0x03E8~0x03ED)
-    // 뒤에 이어지므로 CH2 PV = CH1 REG_PV + 6.
-    public const ushort REG_PV_CH2 = 0x03EE; // 300007 (FC04, Input Register) : CH2 현재 측정값(PV)
-
     // 사용자 요청 : 온도 설정값(SV)처럼 통신 국번도 장치에서 직접 읽어와 보여준다 - 코드에 가정해둔
     // UnitAddress(2)가 실제 장치 설정과 일치하는지 확인용. 301026(FC04, Input Register), 01~31, 채널별이
     // 아닌 장치 전체 값이라 CH1 밖에 둔다.
@@ -175,8 +184,7 @@ public static class TM2_22CB
 
     // Function 02(Read Discrete Inputs) 주소 공간 - Holding/Input Register 주소 공간과 별개(같은 0x0000이라도
     // 다른 뜻). 3.2절, 100001(0x0000) : CH1 LED(OUT) - 제어 출력(히터/SSR)이 지금 실제로 ON인지 여부.
-    // DT 화면 Fan은 이 순간 출력이 아니라 REG_RUN_STOP(RUN/STOP 상태)에 연동한다(AppState.IsCh1Running) -
-    // RUN 중 PID 출력이 짧은 주기로 켜졌다 꺼졌다 할 때 Fan이 깜빡이지 않도록.
+    // CH1 RUN/STOP 상태 표시용이다. 냉각 Fan(DO05) 제어에는 사용하지 않는다.
     public static class Status
     {
         public const ushort REG_CH1_OUTPUT_ON = 0x0000; // 100001

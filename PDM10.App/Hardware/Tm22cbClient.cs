@@ -1,22 +1,26 @@
 namespace PDM10.App.Hardware;
 
-// TM2-22CB 온도조절기, CH1만 사용(CH2 예비). agents.md: min=30, max=80 절대 범위.
+// TM2-22CB 온도조절기. CH1만 사용하며 CH2는 예비 채널이다.
 public class Tm22cbClient(Rs485Bus bus)
 {
+    // 사용자 요청(히스테리시스 0.5도) : CH1 Input Type이 K(CA).L(소수점 1자리, HwConstants.
+    // VAL_INPUT_TYPE_K_CA_L 참고)로 바뀌면 PV/SV 레지스터도 raw=실제값×10 스케일이 된다. 이 전환은
+    // DAQMaster로 사용자가 직접 하므로, 여기서는 연결 시(RefreshScale) 실제 현재 설정을 읽어 캐시해둔
+    // 뒤 그에 맞는 스케일만 적용한다 - 미리 단정해서 ×10으로 쓰면 아직 전환 전인 장치에 실제 의도의
+    // 10배 온도가 들어가는 위험한 상황이 생긴다.
+    private bool _decimalModeCh1;
+
+    public void RefreshScale()
+    {
+        _decimalModeCh1 = bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_INPUT_TYPE, 1)[0]
+            == TM2_22CB.VAL_INPUT_TYPE_K_CA_L;
+
+    }
+
     public double ReadPresentTemp()
     {
         var raw = bus.ReadInputRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_PV, 1)[0];
-        return raw; // TODO: 실측 후 Dot(소수점) 설정에 따른 스케일 보정 필요 시 반영
-    }
-
-    // 사용자 요청 : CH1/CH2 온도를 통신 한 번으로 같이 읽는다 - 매뉴얼 3.3절상 CH2 그룹(PV 포함 6개
-    // 레지스터)이 CH1 그룹(PV 포함 6개 레지스터) 바로 뒤(REG_PV+6)에 이어지므로, REG_PV부터 7개를 한
-    // 번에 읽으면 [0]=CH1 PV, [6]=CH2 PV가 함께 들어온다. 예전처럼 두 번 따로 읽으면(요청 간 타이밍에
-    // 따라) CH2만 먼저 실패했다가 몇 초 뒤 폴링에서 성공하는 식으로 화면에 늦게 반영될 수 있었다.
-    public (double Ch1, double Ch2) ReadPresentTempBoth()
-    {
-        var regs = bus.ReadInputRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_PV, 7);
-        return (regs[0], regs[6]);
+        return _decimalModeCh1 ? raw / 10.0 : raw;
     }
 
     // 사용자 요청 : 온도 설정값(SV)처럼 통신 국번도 장치에서 직접 읽어와 보여준다. 주의 : 이 요청 자체를
@@ -34,16 +38,22 @@ public class Tm22cbClient(Rs485Bus bus)
     // MULTI_SV_NO/SV0를 추가로 맞추던 이유(다단 SV 프리셋 드리프트)는 이전에 실제 레지스터를 직접
     // 읽어 Multi SV 개수가 이미 1EA(0)임을 확인해 disproven 처리했다 - 불필요한 쓰기를 없애 REG_SV
     // 직접 쓰기만 남긴다(직접 스크립트로 검증했던 것과 동일한, 실제로 안정적으로 반영되는 방식).
+    // 사용자 요청(SV는 계속 정수로 입력/표시) : Input Type이 K(CA).L로 바뀌어도 SV는 항상 정수(1도
+    // 단위)로 반올림해서 쓴다 - 정수로 반올림한 뒤에만 스케일(×10)을 적용한다.
     public void SetTemp(double tempC)
     {
         double clamped = Math.Clamp(tempC, 30, 80);
-        ushort sv = (ushort)Math.Round(clamped);
+        double rounded = Math.Round(clamped);
+        ushort sv = (ushort)(_decimalModeCh1 ? rounded * 10 : rounded);
         bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_SV, sv);
     }
 
     // 사용자 요청 : SetTemp가 실제로 장치에 반영됐는지 확인(재시도 판단용)하기 위해 현재 SV를 다시 읽는다.
-    public int ReadCurrentSv() =>
-        bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_SV, 1)[0];
+    public int ReadCurrentSv()
+    {
+        var raw = bus.ReadHoldingRegisters(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_SV, 1)[0];
+        return _decimalModeCh1 ? raw / 10 : raw;
+    }
 
     // 사용자 요청 : 오토튜닝 중 실시간 진단 표시(가열측 조작량 %)에 쓴다.
     public int ReadHeatingMv() =>
@@ -67,10 +77,14 @@ public class Tm22cbClient(Rs485Bus bus)
     // (원인은 RS-485 단발성 쓰기 유실 쪽 - OnToggleTempRun/ApplySafetyStop의 재전송으로 대응).
     public void EnsureSafeOutputConfig()
     {
-        bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_OPERATING_TYPE, TM2_22CB.VAL_OPERATING_TYPE_HEATING);
-        bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_STOP_MV, 0);
-        bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_MANUAL_RESET, 0);
+        bus.ExecuteTransaction(() =>
+        {
+            bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_OPERATING_TYPE, TM2_22CB.VAL_OPERATING_TYPE_HEATING);
+            bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_STOP_MV, 0);
+            bus.WriteSingleRegister(TM2_22CB.UnitAddress, TM2_22CB.CH1.REG_MANUAL_RESET, 0);
+        });
     }
+
 
     // 사용자 요청 : 구간별 PID 자동전환 - HardwareCommunicationService가 목표온도에 맞는 구간의
     // 비례대/적분시간/미분시간을 여기로 써서 CH1의(SV0~SV3과 무관하게 1세트뿐인) PID를 미리 맞춘다.

@@ -5,12 +5,15 @@ namespace PDM10.App.Data;
 public class ExperimentRecord
 {
     public string ExpId { get; set; } = "";
+    // 사용자 요청 : 측정 결과를 어느 장비(Serial No)·소유자(org_name 등)가 만들었는지 매칭할 수 있도록
+    // info.pcs의 Serial No를 exp_id 접두어(부정확하게 파싱해야 함)가 아니라 별도 컬럼으로도 저장한다.
+    public string SerialNo { get; set; } = "";
     public string MembraneName { get; set; } = "";
     public string OrgName { get; set; } = "";
     public string Contact { get; set; } = "";
     public string Email { get; set; } = "";
     public string Operator { get; set; } = "";
-    public int ThicknessUm { get; set; }
+    public double ThicknessUm { get; set; }
     public double AreaM2 { get; set; }
     public int IntervalS { get; set; }
     public string MaterialType { get; set; } = "";
@@ -32,15 +35,16 @@ public static class ExperimentRepository
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT INTO TB_EXPERIMENT
-                (exp_id, membrane_name, org_name, contact, email, operator,
+                (exp_id, serial_no, membrane_name, org_name, contact, email, operator,
                  thickness_um, area_m2, interval_s, material_type, manufacturer,
                  volume_dm3, exp_date, raw_file, recipe_name)
             VALUES
-                ($exp_id, $membrane_name, $org_name, $contact, $email, $operator,
+                ($exp_id, $serial_no, $membrane_name, $org_name, $contact, $email, $operator,
                  $thickness_um, $area_m2, $interval_s, $material_type, $manufacturer,
                  $volume_dm3, $exp_date, $raw_file, $recipe_name)
             """;
         cmd.Parameters.AddWithValue("$exp_id", r.ExpId);
+        cmd.Parameters.AddWithValue("$serial_no", r.SerialNo);
         cmd.Parameters.AddWithValue("$membrane_name", r.MembraneName);
         cmd.Parameters.AddWithValue("$org_name", r.OrgName);
         cmd.Parameters.AddWithValue("$contact", r.Contact);
@@ -79,27 +83,29 @@ public static class ExperimentRepository
         using var cmd = conn.CreateCommand();
         // 버그 수정 : exp_date는 날짜만(yyyy-MM-dd) 담고 있어 같은 날 여러 번 측정하면 순서가 뒤섞였다
         // (사용자 요청 : 최신 파일이 맨 위로) - 삽입 순서 그대로인 rowid DESC로 정렬한다.
-        cmd.CommandText = "SELECT exp_id, membrane_name, org_name, contact, email, operator, thickness_um, area_m2, interval_s, material_type, manufacturer, volume_dm3, exp_date, raw_file, recipe_name FROM TB_EXPERIMENT ORDER BY rowid DESC";
+        cmd.CommandText = "SELECT exp_id, serial_no, membrane_name, org_name, contact, email, operator, thickness_um, area_m2, interval_s, material_type, manufacturer, volume_dm3, exp_date, raw_file, recipe_name FROM TB_EXPERIMENT ORDER BY rowid DESC";
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
             list.Add(new ExperimentRecord
             {
                 ExpId = reader.GetString(0),
-                MembraneName = reader.GetString(1),
-                OrgName = reader.GetString(2),
-                Contact = reader.GetString(3),
-                Email = reader.GetString(4),
-                Operator = reader.GetString(5),
-                ThicknessUm = reader.GetInt32(6),
-                AreaM2 = reader.GetDouble(7),
-                IntervalS = reader.GetInt32(8),
-                MaterialType = reader.GetString(9),
-                Manufacturer = reader.GetString(10),
-                VolumeDm3 = reader.GetDouble(11),
-                ExpDate = reader.GetString(12),
-                RawFile = reader.GetString(13),
-                RecipeName = reader.GetString(14),
+                // 사용자 요청 : 기존(serial_no 컬럼 추가 전) 행은 NULL이므로 빈 문자열로 대체한다.
+                SerialNo = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                MembraneName = reader.GetString(2),
+                OrgName = reader.GetString(3),
+                Contact = reader.GetString(4),
+                Email = reader.GetString(5),
+                Operator = reader.GetString(6),
+                ThicknessUm = reader.GetDouble(7),
+                AreaM2 = reader.GetDouble(8),
+                IntervalS = reader.GetInt32(9),
+                MaterialType = reader.GetString(10),
+                Manufacturer = reader.GetString(11),
+                VolumeDm3 = reader.GetDouble(12),
+                ExpDate = reader.GetString(13),
+                RawFile = reader.GetString(14),
+                RecipeName = reader.GetString(15),
             });
         }
         return list;

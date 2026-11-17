@@ -14,8 +14,9 @@ public class RecipeBlockData
 public class RecipeData
 {
     public string Name { get; set; } = ""; // 파일명(확장자 제외) = m_sRcpName
-    public int ThicknessUm { get; set; }   // m_arrRcp[0,1]
-    public int DiameterMm { get; set; }    // m_arrRcp[0,2]
+    public string CellType { get; set; } = "";
+    public double ThicknessUm { get; set; }   // m_arrRcp[0,1]
+    public double DiameterMm { get; set; }    // m_arrRcp[0,2]
     // 사용자 요청 : Cell Volume은 Rcp 화면(MBR Diameter 다음 자리)에 있는 값이므로 hwconfig.txt가
     // 아니라 recipe(.rcp)에 저장한다 - recipe마다 다른 값을 가질 수 있다.
     public double CellVolumeDm3 { get; set; } = 0.075;
@@ -33,15 +34,16 @@ public class RecipeData
 // \ref\recipe.rcp 샘플 포맷 파서/작성기.
 // 사용자 요청 : 헤더를 한 줄에 콤마로 몰아쓰지 않고 "라벨,값" 한 줄씩(엑셀에서 열면 A열=라벨,
 // B열=값)으로 바꾸고, Rcp 화면에 보이는 순서(Recipe Name -> MBR Thickness -> MBR Diameter ->
-// Cell Volume -> Material Type -> Manufacturer)를 따르게 한 뒤, Rcp 화면에는 없지만 recipe에
+// Cell Volume -> Material Name)를 따르게 한 뒤, Rcp 화면에는 없지만 recipe에
 // 포함되는 나머지 값(N2 Pressure/Purge Cycle/Interval Time, 전부 Main 화면에서 편집)을 이어 쓴다.
 // 그 다음 빈 줄 하나, 그 다음 recipe block들(기존 형식 그대로), 마지막 EOF.
 // 새 형식:
 //   Recipe Name,이름
+//   Cell Type,셀 타입
 //   MBR Thickness,두께
 //   MBR Diameter,직경
 //   Cell Volume,부피(dm³)
-//   Material Type,재질
+//   Material Name,재질
 //   Manufacturer,제조사
 //   N2 Pressure,질소압력
 //   Purge Cycle,퍼지횟수
@@ -67,8 +69,8 @@ public static class RecipeFile
         if (isOldFormat)
         {
             var header = nonEmpty[0].Split(',');
-            data.ThicknessUm = int.Parse(header[1]);
-            data.DiameterMm = int.Parse(header[2]);
+            data.ThicknessUm = double.Parse(header[1]);
+            data.DiameterMm = double.Parse(header[2]);
             data.IntervalSec = int.Parse(header[3]);
             data.MaterialType = header.Length > 4 ? header[4] : "";
             data.Manufacturer = header.Length > 5 ? header[5] : "";
@@ -101,9 +103,11 @@ public static class RecipeFile
             string value = parts[1].Trim();
             switch (parts[0].Trim())
             {
-                case "MBR Thickness": data.ThicknessUm = int.Parse(value); break;
-                case "MBR Diameter": data.DiameterMm = int.Parse(value); break;
+                case "Cell Type": data.CellType = value; break;
+                case "MBR Thickness": data.ThicknessUm = double.Parse(value); break;
+                case "MBR Diameter": data.DiameterMm = double.Parse(value); break;
                 case "Cell Volume": data.CellVolumeDm3 = double.Parse(value); break;
+                case "Material Name":
                 case "Material Type": data.MaterialType = value; break;
                 case "Manufacturer": data.Manufacturer = value; break;
                 case "N2 Pressure": data.N2PressureBar = int.Parse(value); break;
@@ -137,10 +141,11 @@ public static class RecipeFile
         var lines = new List<string>
         {
             $"Recipe Name,{data.Name}",
+            $"Cell Type,{data.CellType}",
             $"MBR Thickness,{data.ThicknessUm}",
             $"MBR Diameter,{data.DiameterMm}",
             $"Cell Volume,{data.CellVolumeDm3}",
-            $"Material Type,{data.MaterialType}",
+            $"Material Name,{data.MaterialType}",
             $"Manufacturer,{data.Manufacturer}",
             $"N2 Pressure,{data.N2PressureBar}",
             $"Purge Cycle,{data.PurgeCount}",

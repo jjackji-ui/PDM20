@@ -15,6 +15,8 @@ namespace PDM10.App;
 
 public partial class App : Application
 {
+    public bool ShutdownComputerOnExit { get; set; }
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         DispatcherUnhandledException += OnDispatcherUnhandledException;
@@ -31,6 +33,9 @@ public partial class App : Application
 
         // 화면 전체 버튼 클릭 지점 리플 효과 (마우스오버 배경 제거는 App.xaml의 Button/ToggleButton 기본 스타일에서 처리)
         RippleEffect.Register();
+
+        // 사용자 요청 : USB(C/D 제외 드라이브)를 꽂으면 자동으로 Hst 화면의 "USB로 복사" 창을 띄운다.
+        UsbWatcher.Start();
 
         // sw.md "Loading" : img/Loading.png + 프로그레스바/메시지로 ARIO/RS-485 연결 진행 상태를 보여준다.
         var loading = new LoadingWindow();
@@ -53,14 +58,16 @@ public partial class App : Application
         HwConfig.ArioPort = hwConfig.ArioPort;
         HwConfig.Rs485ComPort = hwConfig.Rs485ComPort;
 
-        // 사용자 요청 : 구간별 PID 자동전환 - HardwareCommunicationService.SetTemp가 참고하는
-        // PidZoneSchedule을 hw.SetTemp(30)이 처음 호출되기(아래 95행 부근) 전에 채워야 한다.
+        // 사용자 요청 : 구간별 PID 자동전환 - 이후 온도 설정을 적용할 때 사용할
+        // PidZoneSchedule을 HardwareCommunicationService 연결 전에 채운다.
         var pidZones = PidZonesFile.Load(FilePaths.PidZonesPath); // 없으면 내부에서 기본값으로 생성
         PidZoneSchedule.BoundaryB1 = pidZones.BoundaryB1;
         PidZoneSchedule.BoundaryB2 = pidZones.BoundaryB2;
+        PidZoneSchedule.BoundaryB3 = pidZones.BoundaryB3;
         CopyPidZone(pidZones.Zone1, PidZoneSchedule.Zones[0]);
         CopyPidZone(pidZones.Zone2, PidZoneSchedule.Zones[1]);
         CopyPidZone(pidZones.Zone3, PidZoneSchedule.Zones[2]);
+        CopyPidZone(pidZones.Zone4, PidZoneSchedule.Zones[3]);
 
         // 사용자 요청 : userC_DT의 펌프/온도/Tank·Cell Pressure 설정값(SV)도 마지막 종료 시점 값으로
         // 복원한다 - info.pcs에 저장된다(hwconfig.txt는 연결 정보 전용으로 분리).
@@ -70,6 +77,7 @@ public partial class App : Application
         AppState.Instance.SetTankPressure = info.SetTankPressure;
         AppState.Instance.SetCellPressure = info.SetCellPressure;
         AppState.Instance.MainFlowRate = info.MainFlowRate; // 사용자 요청 : DT Pump SV와 독립적인 값이라 따로 복원한다.
+        AppState.Instance.LoadPressureToleranceSetting(info.PressureToleranceBar);
 
         // pn_Rcp: "초기 로딩된 후나 다른창에 있다가 mainWin으로 오면 다시 데이터를 가져와 표시" - 마지막 recipe 복원
         if (!string.IsNullOrWhiteSpace(info.LastRecipeName))
@@ -90,33 +98,25 @@ public partial class App : Application
         // 시도 후) 앱은 계속 진행한다 - 실 하드웨어 없이도 시뮬레이션으로 쓸 수 있어야 한다.
         var result = await HardwareCommunicationService.Instance.TryConnectAsync(progress);
 
-        // 사용자 요청 : 프로그램 시작 시에도(이전 세션이 비정상 종료되었거나, 온도컨트롤러 자체가
-        // 전원 재인가 시 직전 RUN/SV 상태를 그대로 이어서 시작해 히터가 이미 켜져 있을 수 있으므로)
-        // 항상 SV를 최소값(30도)으로 낮추고 온도/펌프를 정지 상태로 만들고 시작한다.
+        // 프로그램 시작 시에는 컨트롤러에 저장된 SV를 변경하지 않고, 이전 세션의 RUN 상태만 정지한다.
+        // 펌프도 정지 상태로 맞춰 앱 시작 동작이 온도 목표를 새로 지정하지 않게 한다.
         // 사용자 요청 : 로딩 시 읽어서 보여주던 진단값(Heating_OFF Offset/Hysteresis/Operating Type/
         // 통신쓰기 여부/CH1 전체 파라미터)은 DT 화면의 "CH1 파라미터" 화면(IO 모니터와 동일한 방식)에서
-        // 필요할 때만 읽도록 옮기고 여기서는 제거했다 - 안전을 위한 강제 설정(SetTemp/EnsureSafeOutputConfig/
-        // TempStop/PumpStop)만 로딩 시 계속 자동으로 수행한다.
-        // 버그 수정 : 이 구간이 RS-485(온도컨트롤러/모터드라이버)와 실제로 통신하는데도(SetTemp/TempStop/
-        // PumpStop) 진행 메시지가 없어 "TM2-22CB 연결 확인"(90%) 뒤 화면이 바뀌지 않다가 곧바로 최종
+        // 필요할 때만 읽도록 옮기고 여기서는 제거했다 - TempStop/PumpStop만 로딩 시 수행한다.
+        // 버그 수정 : 이 구간이 RS-485(온도컨트롤러/모터드라이버)와 실제로 통신하는데도(TempStop/PumpStop)
+        // 진행 메시지가 없어 "TM-22CB 연결 확인"(90%) 뒤 화면이 바뀌지 않다가 곧바로 최종
         // 요약(100%)으로 건너뛰는 것처럼 보였다.
         progress.Report((95, "Initializing temperature/pump to safe state..."));
-        // 사용자 요청(오늘 실사용 중 재확인) : 시작 화면은 값이 실제로 반영될 때까지 기다리지 않는다 -
-        // SV=30/STOP/펌프 정지는 목표값만 세팅해서 이벤트를 걸어두고 곧장 다음 단계(메인 화면 표시)로
-        // 넘어간다. 실제 반영은 이후 HardwareCommunicationService.Poll()이 백그라운드에서 계속
-        // 조정한다(30초 넘게 안 맞으면 알람이 뜨지만, 그동안 화면은 막혀있지 않는다).
         // 사용자 보고(전체 브랜치 리뷰 반영) : 반영 확인을 기다리지 않는 것과, 통신 자체를 UI 스레드에서
-        // 하는 것은 다른 문제다 - SetTemp/TempStop/PumpStop도 최대 1초짜리 블로킹 RS-485 쓰기라(장치가
+        // 하는 것은 다른 문제다 - TempStop/PumpStop도 최대 1초짜리 블로킹 RS-485 쓰기라(장치가
         // 응답 없으면 그만큼 로딩화면이 멈춘다), 루프 없이 딱 한 번씩만 보내더라도 백그라운드 스레드에서
         // 수행한다.
         var hw = HardwareCommunicationService.Instance;
         await Task.Run(() =>
         {
-            hw.SetTemp(30);
             hw.TempStop();
             hw.PumpStop();
         });
-        AppState.Instance.SetTemp = 30; // DT 화면 표시값도 함께 맞춘다(위에서 info.SetTemp로 이미 복원된 값을 덮어씀).
         AppState.Instance.IsTempRunning = false; // DT 화면 토글도 실제 상태와 맞춘다(사용자 보고 : 토글이 ON으로 남아있어 혼동).
 
         // 사용자 요청 : 연결 결과를 별도 팝업이 아니라 로딩창 메시지 안에 띄우고 최소 1초간 보여준다.
@@ -179,6 +179,28 @@ public partial class App : Application
             // 사용자 요청 : 마지막 메시지("종료 준비 완료" 등)도 최소 1초는 보여준 뒤 닫는다.
             await shutdownWindow.WaitUntilIdleAsync();
             shutdownWindow.Close();
+            if (ShutdownComputerOnExit)
+            {
+                try
+                {
+                    using var shutdownProcess = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "shutdown.exe",
+                        Arguments = "/s /t 0",
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                    }) ?? throw new InvalidOperationException("Could not start the Windows shutdown process.");
+                    await shutdownProcess.WaitForExitAsync();
+                    if (shutdownProcess.ExitCode != 0)
+                        throw new InvalidOperationException($"Windows shutdown failed with exit code {shutdownProcess.ExitCode}.");
+                }
+                catch (Exception ex)
+                {
+                    Views.CustomMessageBox.Show(
+                        $"PC shutdown failed: {ex.Message}",
+                        "Shutdown Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
             main.Close();
         };
         main.Show();

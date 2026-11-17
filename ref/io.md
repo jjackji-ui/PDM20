@@ -2,7 +2,7 @@ DO 01 : sol N2
 DO 02 : sol H2
 DO 03 : sol Cell
 DO 04 : sol Vent
-DO 05 : Fan
+DO 05 : Cooling Fan (not linked to heater/CH1 RUN)
 DO 06 : LED R
 DO 07 : LED G
 DO 08 : LED B

@@ -24,7 +24,8 @@ public partial class MainHomeView : UserControl
     private const double LegendSwatchWidth = 28;
     private const double LegendTextOffset = LegendSwatchWidth + 6;
     private const double LegendRowHeight = 18;
-    private const double LegendTop = 4;
+    // 사용자 요청 : 범례/결과값 블록을 플롯 맨 위가 아니라 세로 중간 위치부터 그린다.
+    private const double LegendTop = AppState.PlotHeight / 2;
     private const double LegendFontSize = 12; // 사용자 요청 : Main/Hst 범례+결과값 글자 모두 12px로 통일
     private const double RowGap = 5; // 사용자 요청 : 결과값-범례, 범례-값 사이는 항상 5px
 
@@ -68,7 +69,8 @@ public partial class MainHomeView : UserControl
                 Opacity = series.Opacity,
             };
             valueLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double valueLeft = AppState.PlotWidth - valueLabel.DesiredSize.Width;
+            // 사용자 요청 : 범례/결과값 블록 전체를 오른쪽 끝 기준에서 10px 왼쪽으로 이동.
+            double valueLeft = AppState.Instance.ChartPlotWidth - 10 - valueLabel.DesiredSize.Width;
             Canvas.SetLeft(valueLabel, valueLeft);
             Canvas.SetTop(valueLabel, rowTop);
             ChtMainSeriesLayer.Children.Add(valueLabel);
@@ -148,6 +150,8 @@ public partial class MainHomeView : UserControl
                 };
                 ChtMainSeriesLayer.Children.Add(dropToYAxis);
 
+                // 사용자 요청 : 시간/압력 현재값 라벨을 플롯 바깥 여백이 아니라 그래프를 따라 차트 안에
+                // 표시한다 - 현재 지점 바로 옆(오른쪽/위쪽)에 붙여서 곡선을 따라 움직이는 것처럼 보이게 한다.
                 var timeLabel = new TextBlock
                 {
                     Text = TimeSpan.FromSeconds(AppState.Instance.ChartCurrentTimeSec).ToString(@"h\:mm\:ss"),
@@ -156,8 +160,8 @@ public partial class MainHomeView : UserControl
                     Foreground = lastSeries.Color,
                 };
                 timeLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                Canvas.SetLeft(timeLabel, lastPoint.X - timeLabel.DesiredSize.Width / 2);
-                Canvas.SetTop(timeLabel, AppState.PlotHeight + 4);
+                Canvas.SetLeft(timeLabel, Math.Min(lastPoint.X + 4, AppState.Instance.ChartPlotWidth - timeLabel.DesiredSize.Width));
+                Canvas.SetTop(timeLabel, Math.Max(lastPoint.Y - timeLabel.DesiredSize.Height - 4, 0));
                 ChtMainSeriesLayer.Children.Add(timeLabel);
 
                 var pressureLabel = new TextBlock
@@ -168,8 +172,8 @@ public partial class MainHomeView : UserControl
                     Foreground = lastSeries.Color,
                 };
                 pressureLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                Canvas.SetLeft(pressureLabel, -32);
-                Canvas.SetTop(pressureLabel, lastPoint.Y - pressureLabel.DesiredSize.Height / 2);
+                Canvas.SetLeft(pressureLabel, Math.Min(lastPoint.X + 4, AppState.Instance.ChartPlotWidth - pressureLabel.DesiredSize.Width));
+                Canvas.SetTop(pressureLabel, Math.Min(lastPoint.Y + 4, AppState.PlotHeight - pressureLabel.DesiredSize.Height));
                 ChtMainSeriesLayer.Children.Add(pressureLabel);
             }
         }

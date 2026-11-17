@@ -1,0 +1,22 @@
+PDM10 Windows 배포 안내
+========================
+
+배포 파일
+- PDM10_win-x64.zip 압축을 풀고 폴더 안의 PDM10.App.exe를 실행합니다.
+- .NET 런타임은 포함되어 있으므로 대상 PC에 별도로 설치할 필요가 없습니다.
+
+대상 PC 조건
+- 64비트 Windows 10/11 PC
+- 데이터 저장을 위해 D: 드라이브가 있어야 합니다.
+- 앱은 D:\System, D:\Result, D:\Recipe 폴더를 자동으로 만듭니다.
+- 앱 내 PDF 미리보기에는 Microsoft Edge WebView2 Runtime이 필요합니다.
+  미설치된 경우 PDF는 PC에 설치된 기본 PDF 프로그램으로 열도록 시도합니다.
+
+설치/실행
+1. ZIP을 대상 PC의 쓰기 가능한 폴더(예: C:\PDM10)에 압축 해제합니다.
+2. 압축 해제한 폴더에서 PDM10.App.exe를 실행합니다.
+3. Windows SmartScreen 경고가 표시되면 배포처와 파일을 확인한 뒤 실행합니다.
+
+주의
+- 실행 파일만 따로 복사하지 말고, ZIP 안의 파일을 모두 함께 유지합니다.
+- 기존 측정 데이터가 있는 PC라면 D:\System, D:\Result, D:\Recipe를 먼저 백업합니다.

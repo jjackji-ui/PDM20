@@ -23,7 +23,9 @@ public partial class RcpView : UserControl
         // 쓰이므로 건드리지 않고, 내부 콘텐츠 루트에만 화면 전용 ViewModel을 지정한다.
         Root.DataContext = _vm;
         // 사용자 요청: userC_Rcp는 항상 mainWin의 현재 recipe를 보여준다 - 화면이 다시 보일 때마다 리로드.
-        IsVisibleChanged += (_, e) => { if ((bool)e.NewValue) _vm.ReloadFromAppState(); };
+        // 화면에 다시 들어올 때는 항상 logo_660 기본 화면부터 시작한다(이전 방문 때 입력하다 나간
+        // 상태가 남아있지 않도록).
+        IsVisibleChanged += (_, e) => { if ((bool)e.NewValue) { _vm.ReloadFromAppState(); _vm.KeyboardNeeded = false; } };
 
         // 사용자 요청 : '+'로 블록을 추가하면 새 블록의 온도 텍스트박스에 바로 포커스(전체 선택은
         // RcpTextBox_GotFocus가 처리)한다. Add 직후에는 ItemsControl이 아직 새 컨테이너를 만들지
@@ -85,19 +87,55 @@ public partial class RcpView : UserControl
         tb.Text = p.ToString("0.#");
     }
 
-    // 사용자 요청 : Cell Volume은 0.01보다 큰 양수 - 벗어나거나 형식이 다르면 팝업 후 보정.
+    // 사용자 요청 : Cell Volume 화면 입력/표시 단위는 ml(10보다 큰 양수, 소수점 5자리까지 입력 가능) -
+    // 내부 저장/계산은 dm³ 그대로이며 RcpViewModel.CellVolumeMl이 환산을 전담한다. 벗어나거나 형식이
+    // 다르면 팝업 후 보정.
     private void TbRcpCellVolume_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (!_vm.IsManualCellType) return;
+        var tb = (TextBox)sender;
+        double.TryParse(tb.Text, out double v);
+        bool valid = Regex.IsMatch(tb.Text, @"^\d+(\.\d+)?$") && v > 10;
+        if (!valid)
+        {
+            CustomMessageBox.Show("Cell Volume은 10보다 큰 값을 입력하세요.", "TbRcpCellVolume", MessageBoxButton.OK, MessageBoxImage.Warning);
+            v = v > 10 ? v : 20;
+        }
+        _vm.CellVolumeMl = v;
+        tb.Text = v.ToString("0.#####");
+    }
+
+    // 사용자 요청 : MBR Thickness는 0보다 큰 값, 소수점 5자리까지 입력 가능 - 벗어나거나 형식이 다르면
+    // 팝업 후 보정.
+    private void TbRcpMbrT_LostFocus(object sender, RoutedEventArgs e)
     {
         var tb = (TextBox)sender;
         double.TryParse(tb.Text, out double v);
-        bool valid = Regex.IsMatch(tb.Text, @"^\d+(\.\d+)?$") && v > 0.01;
+        bool valid = Regex.IsMatch(tb.Text, @"^\d+(\.\d+)?$") && v > 0;
         if (!valid)
         {
-            CustomMessageBox.Show("Cell Volume은 0.01보다 큰 값을 입력하세요.", "TbRcpCellVolume", MessageBoxButton.OK, MessageBoxImage.Warning);
-            v = v > 0.01 ? v : 0.02;
+            CustomMessageBox.Show("MBR Thickness는 0보다 큰 값을 입력하세요.", "TbRcpMbrT", MessageBoxButton.OK, MessageBoxImage.Warning);
+            v = v > 0 ? v : 1;
         }
-        _vm.CellVolumeDm3 = v;
-        tb.Text = v.ToString("0.###");
+        _vm.ThicknessUm = v;
+        tb.Text = v.ToString("0.#####");
+    }
+
+    // 사용자 요청 : MBR Diameter는 0보다 큰 값, 소수점 5자리까지 입력 가능 - 벗어나거나 형식이 다르면
+    // 팝업 후 보정. (구) 15/25/50mm 명목 규격 보정은 제거됨 - 입력값을 항상 실측 지름으로 그대로 쓴다.
+    private void TbRcpMbrD_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (!_vm.IsManualCellType) return;
+        var tb = (TextBox)sender;
+        double.TryParse(tb.Text, out double v);
+        bool valid = Regex.IsMatch(tb.Text, @"^\d+(\.\d+)?$") && v > 0;
+        if (!valid)
+        {
+            CustomMessageBox.Show("MBR Diameter는 0보다 큰 값을 입력하세요.", "TbRcpMbrD", MessageBoxButton.OK, MessageBoxImage.Warning);
+            v = v > 0 ? v : 1;
+        }
+        _vm.DiameterMm = v;
+        tb.Text = v.ToString("0.#####");
     }
 
     // 사용자 요청 : 텍스트박스를 누르면(포커스를 받으면) 기존 글자를 전부 선택한 상태로 시작한다.
@@ -105,8 +143,20 @@ public partial class RcpView : UserControl
     // 풀어버리는 WPF의 알려진 동작이 있어, 이번 클릭 처리가 다 끝난 뒤(Dispatcher.BeginInvoke)로 미룬다.
     private void RcpTextBox_GotFocus(object sender, RoutedEventArgs e)
     {
+        // 사용자 요청 : recipe 블록이나 변수 입력란에 포커스가 가면(키보드가 필요한 시점) cell.pcs
+        // 정보 오버레이는 자동으로 닫고 키보드를 보여준다(그 외에는 logo_660 기본 화면).
+        _vm.CellInfoVisible = false;
+        _vm.KeyboardNeeded = true;
         var tb = (TextBox)sender;
         tb.Dispatcher.BeginInvoke(new Action(() => tb.SelectAll()));
+    }
+
+    // 사용자 요청 : 입력란에서 포커스가 빠지면(입력이 끝나면) 키보드를 내리고 기본 logo_660 화면으로
+    // 돌아간다. RcpTextBox 스타일의 EventSetter로 모든 텍스트박스에 공통 적용된다 - 개별 텍스트박스의
+    // 검증용 LostFocus 핸들러(TbRcpTemp_LostFocus 등)와 함께(멀티캐스트) 호출된다.
+    private void RcpTextBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        _vm.KeyboardNeeded = false;
     }
 
     // pn_Keypad(img/keyboard.png) 위의 투명 버튼 클릭 -> 현재 키보드 포커스를 쥐고 있는 TextBox에 입력.

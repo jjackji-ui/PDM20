@@ -10,16 +10,17 @@ sqlite는 \ref\permeus.db을 참고로 하되 위의 특허를 기반으로 만�
 
 ### TB_EXPERIMENT (실험 헤더, 1 row = recipe.rcp 1개 실행 = 측정 세션 1회)
 exp_id			(PK) = serialNo + raw_file name
+serial_no		= info.pcs Serial No ; 사용자 요청 - exp_id 접두어를 파싱하지 않고도 측정 장비를 바로 매칭할 수 있도록 별도 컬럼으로도 저장
 membrane_name	(막 이름) = str_membName
 org_name		= m_sOrgName ;(사용기관)
 contact			= m_sContact ; (담당자)
 email			= m_sEmail ; email	(이메일)
 operator		= m_sOperator ; (측정자)
 
-thickness_um	= m_arrRcp[0,1] ; membrane Thickness; 두께 (µm)
-area_m2			= m_arrRcp[0,2] 값에 대응하는 막 면적. 값은 15/25/50mm 3종 중 1개로 고정 선택되며(막 홀더 규격이 3종류뿐이라 그 외 값은 존재하지 않음 — 메인 프로그램(레시피 화면)에서도 3개 중 택1만 허용, ui.md 참고), 50→지름 44.04mm 면적, 25→지름 21.82mm 면적, 15→지름 12.29mm 면적으로 자동 계산
+thickness_um	= m_arrRcp[0,1] ; membrane Thickness; 두께 (µm), 소수점 5자리까지 자유 입력(REAL)
+area_m2			= m_arrRcp[0,2](MBR Diameter, mm) 값으로 계산한 막 면적. 사용자 요청으로 (구) 15/25/50mm 3종 규격별 보정(50→44.04mm/25→21.82mm/15→12.29mm)은 폐기됨 - Diameter는 소수점 5자리까지 자유 입력이며, 입력값을 보정 없이 그대로 실측 지름으로 써서 area_m2 = π×(diameter_mm/1000/2)²로 계산한다(ui.md 참고)
 interval_s		= m_arrRcp[0,3] ; 로깅 간격 (s)
-material_type	= m_arrRcp[0,4] ; Material Type (소재)
+material_type	= m_arrRcp[0,4] ; Material Name (소재)
 manufacturer	= m_arrRcp[0,5] ; Manufacturer (제조사)
 
 volume_dm3		= m_dCV ; Cell Volume 셀 부피 (dm³)
@@ -64,3 +65,8 @@ alarm_type		N2_ERROR / H2_CHECK / TEMP_TIMEOUT / PRESSURE_TIMEOUT / COMM_FAIL / 
 message			사용자에게 표시한 메시지
 resolved_at		해소/재개 시각 (nullable)
 resolved_by		재개(Resume) 조작을 수행한 operator (nullable, EMG는 수동 리셋 조작자)
+
+### TB_EVENT_LOG (Hst 화면 History/Log 보기용 활동 기록 — TB_ALARM_LOG와 별개, 실험/장비 연결 없이 시간순 기록만 함)
+event_id		(PK)
+occurred_at		기록 시각 (yyyy-MM-dd HH:mm:ss)
+message			짧은 영어 문장 (예: "User started measurement: NR212", "Recipe block 1/4 started: 30C, 9bar, Wet")

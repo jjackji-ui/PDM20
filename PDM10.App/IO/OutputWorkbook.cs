@@ -1,4 +1,5 @@
 using ClosedXML.Excel;
+using PDM10.App.Calc;
 
 namespace PDM10.App.IO;
 
@@ -23,7 +24,6 @@ public class RawLogRow
     public int Index { get; set; }
     public DateTime Time { get; set; }
     public double Temperature { get; set; }
-    public double WTankTemp { get; set; } // 사용자 요청 : TM2-22CB CH2(W-Tank, 물탱크) 온도 - Cell 온도 다음 열
     public double Pressure { get; set; }
 }
 
@@ -31,7 +31,7 @@ public class RawLogRow
 // recipe 시트는 사용자 요청으로 Rcp 화면 6개 설정값(1~6행, 라벨/값)-공백(7행)-블록 테이블(8행~) 구조.
 public static class OutputWorkbook
 {
-    public static void Save(string path, IReadOnlyList<ResultRow> results, IReadOnlyList<RawLogRow> raw, RecipeData recipe)
+    public static void Save(string path, IReadOnlyList<ResultRow> results, IReadOnlyList<RawLogRow> raw, RecipeData recipe, InfoData info)
     {
         FilePaths.EnsureFolders();
         using var wb = new XLWorkbook();
@@ -69,23 +69,19 @@ public static class OutputWorkbook
             s1.Cell(r + 2, 11).Value = row.ErrorMessage ?? "";
         }
 
-        // 사용자 요청 : 1열 헤더를 No로 표기(No, Time, Temperature, W-Tank, Pressure).
-        // W-Tank(CH2, 새로 연결한 온도 센서) 열을 Cell 온도(Temperature) 다음 열에 추가한다.
         var s2 = wb.AddWorksheet("raw");
         s2.Cell(1, 1).Value = "No";
         s2.Cell(1, 2).Value = "Time";
         s2.Cell(1, 3).Value = "Temperature";
-        s2.Cell(1, 4).Value = "W-Tank";
-        s2.Cell(1, 5).Value = "Pressure";
+        s2.Cell(1, 4).Value = "Pressure";
         for (int r = 0; r < raw.Count; r++)
         {
             var row = raw[r];
             s2.Cell(r + 2, 1).Value = row.Index;
-            s2.Cell(r + 2, 2).Value = row.Time.ToString("HH:mm:ss");
+            // 사용자 요청 : Time 앞에 날짜도 함께 표기한다.
+            s2.Cell(r + 2, 2).Value = row.Time.ToString("yyyy-MM-dd HH:mm:ss");
             s2.Cell(r + 2, 3).Value = row.Temperature;
-            s2.Cell(r + 2, 4).Value = row.WTankTemp;
-            // 사용자 요청 : 압력은 소수점 둘째자리까지 저장한다.
-            s2.Cell(r + 2, 5).Value = Math.Round(row.Pressure, 2);
+            s2.Cell(r + 2, 4).Value = Math.Round(row.Pressure, 2);
         }
 
         // sheet3 : 사용자 요청으로 1~6행에 Rcp 화면과 동일한 라벨(Recipe Name~Manufacturer)로 한 값씩,
@@ -112,6 +108,16 @@ public static class OutputWorkbook
             recipeRow++;
         }
         s3.Cell(recipeRow, 1).Value = "EOF";
+
+        // EOF 다음 한 행을 띄우고 장비·소유자 정보와 측정 설정을 기록한다.
+        int metaRow = recipeRow + 2;
+        s3.Cell(metaRow, 1).Value = "Serial No"; s3.Cell(metaRow, 2).Value = info.SerialNo;
+        s3.Cell(metaRow + 1, 1).Value = "org_name"; s3.Cell(metaRow + 1, 2).Value = info.OrgName;
+        s3.Cell(metaRow + 2, 1).Value = "contact"; s3.Cell(metaRow + 2, 2).Value = info.Contact;
+        s3.Cell(metaRow + 3, 1).Value = "email"; s3.Cell(metaRow + 3, 2).Value = info.Email;
+        s3.Cell(metaRow + 4, 1).Value = "operator"; s3.Cell(metaRow + 4, 2).Value = info.Operator;
+        s3.Cell(metaRow + 5, 1).Value = "Pressure Tolerance (bar)";
+        s3.Cell(metaRow + 5, 2).Value = PressureTolerance.Normalize(info.PressureToleranceBar);
 
         // 사용자 요청 : 저장값 글자 폭에 맞게 셀 폭 자동 맞춤.
         s1.Columns().AdjustToContents();

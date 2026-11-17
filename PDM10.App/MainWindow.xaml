@@ -22,6 +22,37 @@
             <Setter Property="Padding" Value="0"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
+        <Style x:Key="ShutdownPopupButton" TargetType="Button">
+            <Setter Property="Width" Value="132"/>
+            <Setter Property="Height" Value="44"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.8"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Canvas Width="1024" Height="600" Background="#F2F2F2">
@@ -82,21 +113,27 @@
             <Image Source="/img/btn_Pow.png" Width="76" Height="76"/>
         </Button>
 
-        <!-- btn_Pow 종료 확인 팝업 : ui.md 참고 -->
+        <!-- Exit options -->
         <Grid Canvas.Left="0" Canvas.Top="0" Width="1024" Height="600"
               Background="#AA000000"
               Visibility="{Binding IsShutdownPopupVisible, Converter={StaticResource BoolToVis}}">
-            <Border Width="380" Height="170" Background="White" CornerRadius="6"
+            <Border Width="470" Height="190" Background="White" CornerRadius="6"
                     HorizontalAlignment="Center" VerticalAlignment="Center">
-                <StackPanel Margin="24" VerticalAlignment="Center">
-                    <TextBlock Text="Do you want to shut down the system?"
+                <StackPanel Margin="20" VerticalAlignment="Center">
+                    <TextBlock Text="Select an action"
                                TextWrapping="Wrap" TextAlignment="Center" FontSize="16" Margin="0,0,0,24"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                        <Button AutomationProperties.AutomationId="BtnShutdownConfirm"
-                                Content="SHUTDOWN" Width="130" Height="40" Margin="0,0,16,0"
-                                Command="{Binding ShutdownConfirmCommand}"/>
+                        <Button AutomationProperties.AutomationId="BtnProgramExit"
+                                Style="{StaticResource ShutdownPopupButton}"
+                                Content="EXIT PROGRAM" Background="#2255CC" Foreground="White" Margin="0,0,8,0"
+                                Command="{Binding ProgramExitCommand}"/>
+                        <Button AutomationProperties.AutomationId="BtnPcShutdown"
+                                Style="{StaticResource ShutdownPopupButton}"
+                                Content="SHUT DOWN PC" Background="#C0392B" Foreground="White" Margin="0,0,8,0"
+                                Command="{Binding PcShutdownCommand}"/>
                         <Button AutomationProperties.AutomationId="BtnShutdownCancel"
-                                Content="CANCEL" Width="130" Height="40"
+                                Style="{StaticResource ShutdownPopupButton}"
+                                Content="CANCEL" Background="#DDDDDD" Foreground="#333333"
                                 Command="{Binding ShutdownCancelCommand}"/>
                     </StackPanel>
                 </StackPanel>

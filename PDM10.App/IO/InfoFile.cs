@@ -1,4 +1,6 @@
 using System.IO;
+using System.Globalization;
+using PDM10.App.Calc;
 
 namespace PDM10.App.IO;
 
@@ -22,6 +24,7 @@ public class InfoData
     // 사용자 요청 : Main 화면 Flow Rate와 DT 화면 Pump SV(SetPump)는 서로 독립적인 값이다(예전엔
     // 같은 SetPump를 공유했으나, 하나를 바꾸면 다른 화면 값도 같이 바뀌는 문제가 있었다).
     public double MainFlowRate { get; set; } = 10.0;
+    public double PressureToleranceBar { get; set; } = PressureTolerance.DefaultBar;
 }
 
 public static class InfoFile
@@ -55,6 +58,8 @@ public static class InfoFile
         if (double.TryParse(Get(10), out var stp)) d.SetTankPressure = stp;
         if (double.TryParse(Get(11), out var scp)) d.SetCellPressure = scp;
         if (double.TryParse(Get(12), out var mfr)) d.MainFlowRate = mfr;
+        if (double.TryParse(Get(13), NumberStyles.Float, CultureInfo.InvariantCulture, out var pt))
+            d.PressureToleranceBar = PressureTolerance.Normalize(pt);
         return d;
     }
 
@@ -75,6 +80,7 @@ public static class InfoFile
             $"{d.SetTankPressure} ; Set Tank Pressure (bar)",
             $"{d.SetCellPressure} ; Set Cell Pressure (bar)",
             $"{d.MainFlowRate} ; Main 화면 Flow Rate (ml/M, DT Pump SV와 독립)",
+            $"{PressureTolerance.Normalize(d.PressureToleranceBar).ToString("0.0", CultureInfo.InvariantCulture)} ; Pressure Tolerance (bar, +/-)",
         };
         File.WriteAllLines(path, lines);
     }

@@ -1,7 +1,7 @@
-using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using PDM10.App.Common;
+using PDM10.App.Data;
 using PDM10.App.Services;
 
 namespace PDM10.App.ViewModels;
@@ -21,23 +21,13 @@ public class MainViewModel : ViewModelBase
         NavigateCommand = new RelayCommand(p => Navigate((string)p!));
         MainToggleCommand = new RelayCommand(_ => OnMainToggle());
         PowCommand = new RelayCommand(_ => IsShutdownPopupVisible = true);
-        ShutdownConfirmCommand = new RelayCommand(_ => OnShutdownConfirm());
+        ProgramExitCommand = new RelayCommand(_ => OnExitConfirm(shutdownPc: false));
+        PcShutdownCommand = new RelayCommand(_ => OnExitConfirm(shutdownPc: true));
         ShutdownCancelCommand = new RelayCommand(_ => IsShutdownPopupVisible = false);
 
-        AppState.Instance.PropertyChanged += OnAppStatePropertyChanged;
-    }
-
-    // 사용자 요청 : DI01(Emg) 신호가 들어오면 밸브/펌프/LED 등 실제 안전조치는 AppState.Emg의 setter가
-    // Work Start 진행 여부와 무관하게 항상 수행한다(AppState.cs 참고). 여기서는 알림 팝업만 담당하되,
-    // Work Start 진행 중이면 WorkEngine.CheckSafetyConditions/HandleAlarm이 곧 자체 알람 팝업(재개/중단
-    // 확인)을 띄우므로 중복 팝업을 피하기 위해 진행 중이 아닐 때만 띄운다.
-    private void OnAppStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(AppState.Emg) || !AppState.Instance.Emg || _workCts != null) return;
-
-        Views.CustomMessageBox.Show(
-            "비상정지 스위치가 눌렸습니다. 안전 상태(가스 공급 차단/온도·펌프 정지)로 전환했습니다.",
-            "비상정지", MessageBoxButton.OK, MessageBoxImage.Error);
+        // 사용자 요청 : USB가 꽂히면 Hst 화면으로 자동 이동한다(복사 창은 HstViewModel이 같은 이벤트로 띄움).
+        // Navigate()를 그대로 써서 Rcp 화면에서 저장 안 한 변경이 있으면 기존과 동일하게 저장 여부부터 묻는다.
+        AppState.Instance.UsbInserted += () => Navigate("Hst");
     }
 
     public ActiveView CurrentView
@@ -100,7 +90,8 @@ public class MainViewModel : ViewModelBase
     public ICommand NavigateCommand { get; }
     public ICommand MainToggleCommand { get; }
     public ICommand PowCommand { get; }
-    public ICommand ShutdownConfirmCommand { get; }
+    public ICommand ProgramExitCommand { get; }
+    public ICommand PcShutdownCommand { get; }
     public ICommand ShutdownCancelCommand { get; }
 
     private void Navigate(string target)
@@ -174,8 +165,8 @@ public class MainViewModel : ViewModelBase
         if (!HardwareService.IsConnected)
         {
             var answer = Views.CustomMessageBox.Show(
-                "하드웨어 연결이 안됐습니다. 시뮬레이션 하시겠습니까?",
-                "btn_start", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                "The hardware is not connected. Would you like to continue in simulation mode?",
+                "", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (answer != MessageBoxResult.Yes) return;
             simulate = true;
         }
@@ -185,6 +176,8 @@ public class MainViewModel : ViewModelBase
         CurrentView = ActiveView.Main; // 작업 중에는 mainWin(cht_Main)을 보여줌
         // 사용자 요청 : 장비 LED는 평상시 yellow, 메인 실측정 중 green, 시뮬레이션 중 blue, 종료 후 다시 yellow.
         AppState.Instance.LedStatus = simulate ? DtLedStatus.Blue : DtLedStatus.Green;
+        // 사용자 요청 : Hst 화면 History/Log에 표시할 사용자 이벤트 - 시작 버튼을 눌러 측정을 시작한 시점.
+        MeasurementRepository.InsertEvent($"User started measurement: {recipe.Name}{(simulate ? " (simulated)" : "")}");
         try
         {
             if (simulate)
@@ -194,7 +187,8 @@ public class MainViewModel : ViewModelBase
         }
         catch (OperationCanceledException)
         {
-            AppState.Instance.StatusText = "작업이 중지되었습니다.";
+            if (!AppState.Instance.Emg)
+                AppState.Instance.StatusText = "Work stopped.";
         }
         catch (Exception ex)
         {
@@ -203,7 +197,7 @@ public class MainViewModel : ViewModelBase
         finally
         {
             IsWorking = false;
-            AppState.Instance.LedStatus = DtLedStatus.Yellow;
+            AppState.Instance.LedStatus = AppState.Instance.Emg ? DtLedStatus.Red : DtLedStatus.Yellow;
             _workCts?.Dispose();
             _workCts = null;
         }
@@ -214,6 +208,7 @@ public class MainViewModel : ViewModelBase
         // sw.md "Work Stop" / "일시정지·비상정지 공통 안전동작" : 취소를 요청하면 WorkEngine.RunRealAsync/
         // RunSimulatedAsync의 catch(OperationCanceledException)가 temp_Stop()/mot_Stop() 및 밸브 안전상태
         // 전환(ApplySafetyStop)까지 수행한다.
+        MeasurementRepository.InsertEvent("User stopped measurement");
         _workCts?.Cancel();
     }
 
@@ -225,10 +220,9 @@ public class MainViewModel : ViewModelBase
     // 자체를 강제 종료하는 동작이라, main.Closing 핸들러의 e.Cancel=true(취소 후 백그라운드 정리)가
     // 첫 await 이후까지 온전히 지켜지지 않는다. 대신 main.Close()를 호출하면 창을 닫는 정상 경로(이미
     // 검증된 X 버튼/Alt+F4와 동일 경로)를 타서 main.Closing이 끝까지 기다려진다.
-    private void OnShutdownConfirm()
+    private void OnExitConfirm(bool shutdownPc)
     {
-        // TODO: 실제 PC 전원을 끄는 로직(shutdown /s) 연결. 지금은 앱만 닫는다(오동작으로 인한
-        // PC 전원 차단 방지를 위해 의도적으로 비활성화 - 운영 전 반드시 검토/연결 필요).
+        ((App)System.Windows.Application.Current).ShutdownComputerOnExit = shutdownPc;
         System.Windows.Application.Current.MainWindow?.Close();
     }
 }

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -15,9 +16,24 @@ public partial class HstView : UserControl
         InitializeComponent();
         Root.DataContext = _vm;
         _vm.SeriesUpdated += OnSeriesUpdated;
+        // 사용자 요청 : Excel 보기(D) - 기존 XlsxViewerWindow와 같은 방식(시트별 DataGrid)을 chart 크기에
+        // 맞춰 화면 안에 임베드한다. ViewModel은 "지금 보여줘야 할 경로"만 알려주고, 실제 TabControl
+        // 구성(ClosedXML 읽기 포함)은 여기서 XlsxSheetViewerBuilder로 수행한다.
+        _vm.ExcelViewRequested += OnExcelViewRequested;
         // userC_Hst는 미리 생성 후 Visibility로만 전환되므로(ui.md), 화면에 다시 보일 때마다
         // Work Start로 새로 쌓였을 수 있는 실험 목록을 갱신한다.
         IsVisibleChanged += (_, e) => { if ((bool)e.NewValue) _vm.ReloadList(); };
+    }
+
+    private void OnExcelViewRequested(string? xlsxPath)
+    {
+        ExcelSheetTabs.Items.Clear();
+        if (string.IsNullOrWhiteSpace(xlsxPath) || !File.Exists(xlsxPath)) return;
+        try { XlsxSheetViewerBuilder.PopulateTabs(ExcelSheetTabs, xlsxPath); }
+        catch (Exception ex)
+        {
+            ExcelSheetTabs.Items.Add(new TabItem { Header = "Error", Content = new TextBlock { Text = ex.Message, Margin = new Thickness(10) } });
+        }
     }
 
     // 범례(레시피 이름) 배치 상수 - MainHomeView.xaml.cs(cht_Main)와 동일하게 플롯 우측 상단에 고정
@@ -25,7 +41,8 @@ public partial class HstView : UserControl
     private const double LegendSwatchWidth = 28;
     private const double LegendTextOffset = LegendSwatchWidth + 6;
     private const double LegendRowHeight = 18;
-    private const double LegendTop = 4;
+    // 사용자 요청 : 범례/결과값 블록을 플롯 맨 위가 아니라 세로 중간 위치부터 그린다(Main 화면과 동일).
+    private const double LegendTop = HstViewModel.PlotHeight / 2;
     private const double ResultFontSize = 12; // 사용자 요청 : 범례와 같은 12px로 통일
     private const double RowGap = 5; // 사용자 요청 : 결과값-범례, 범례-값 사이는 항상 5px
 
@@ -62,7 +79,8 @@ public partial class HstView : UserControl
                 Foreground = brush,
             };
             valueLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double valueLeft = HstViewModel.PlotWidth - valueLabel.DesiredSize.Width;
+            // 사용자 요청 : 범례/결과값 블록 전체를 오른쪽 끝 기준에서 10px 왼쪽으로 이동(Main과 동일).
+            double valueLeft = HstViewModel.PlotWidth - 10 - valueLabel.DesiredSize.Width;
             Canvas.SetLeft(valueLabel, valueLeft);
             Canvas.SetTop(valueLabel, rowTop);
             SeriesCanvas.Children.Add(valueLabel);
